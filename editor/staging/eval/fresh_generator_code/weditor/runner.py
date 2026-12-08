@@ -77,6 +77,8 @@ def run_episode(task, model_cfg, hint: bool, client=None, token_counter=None):
             break
         usages.append(out["usage"])
         assistant = {"role": "assistant", "content": out["content"]}
+        if out.get("reasoning"):
+            assistant["reasoning_content"] = out["reasoning"]
         if not out["content"] and not out["tool_calls"]:
             assistant["content"] = "[empty response]"
         if out["tool_calls"]:
