@@ -1,5 +1,11 @@
 from dataclasses import dataclass
 
+# One shared output limit per assistant turn. It is used by every run config below
+# (teacher, base eval, final eval) and by the training-data filter in weditor/filters.py.
+STUDENT_MAX_OUTPUT_TOKENS = 8192
+# Orchestrator-8B (Qwen3-8B based) context window, as served by vLLM --max-model-len.
+CONTEXT_WINDOW_TOKENS = 40960
+
 
 @dataclass(frozen=True)
 class ModelConfig:
@@ -11,7 +17,7 @@ class ModelConfig:
     input_price: float | None = None
     cached_input_price: float | None = None
     output_price: float | None = None
-    max_output_tokens: int = 8192
+    max_output_tokens: int = STUDENT_MAX_OUTPUT_TOKENS
 
 
 MODELS = {
@@ -28,7 +34,7 @@ MODELS = {
         input_price=0.70,
         cached_input_price=0.07,
         output_price=2.10,
-        max_output_tokens=8192,
+        max_output_tokens=STUDENT_MAX_OUTPUT_TOKENS,
     ),
     "glm-5.4": ModelConfig(
         name="glm-5.4",
@@ -39,7 +45,7 @@ MODELS = {
         input_price=1.40,
         cached_input_price=0.14,
         output_price=4.40,
-        max_output_tokens=8192,
+        max_output_tokens=STUDENT_MAX_OUTPUT_TOKENS,
     ),
     "orchestrator-8b": ModelConfig(
         name="orchestrator-8b",
@@ -47,7 +53,7 @@ MODELS = {
         api="vllm",
         reasoning_effort=None,
         reasoning_verified="not applicable; vLLM reasoning parser qwen3",
-        max_output_tokens=4096,
+        max_output_tokens=STUDENT_MAX_OUTPUT_TOKENS,
     ),
 }
 

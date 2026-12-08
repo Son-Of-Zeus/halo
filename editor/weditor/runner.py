@@ -4,8 +4,8 @@ import time
 from pathlib import Path
 
 import torch
-from functools import lru_cache
 
+from weditor.context import fit_context, make_token_counter, orchestrator_tokenizer  # noqa: F401 (pilot.py imports orchestrator_tokenizer from here)
 from weditor.llm import ChatClient, usage_cost
 from weditor.models import get_model
 from weditor.nets import Net
@@ -33,13 +33,11 @@ def _content(msg):
     return msg.get("content") or ""
 
 
-@lru_cache(maxsize=1)
-def orchestrator_tokenizer(model_id):
-    from transformers import AutoTokenizer
-    return AutoTokenizer.from_pretrained(model_id)
-
-
-def run_episode(task, model_cfg, hint: bool, client=None):
+def run_episode(task, model_cfg, hint: bool, client=None, token_counter=None):
+    """Run one episode. Before every model call the prompt is measured with Orchestrator's
+    tokenizer (whichever model runs) and shortened by weditor.context.fit_context, so teacher
+    runs, base eval and final eval all follow the same rule. `token_counter(messages) -> int`
+    can be injected for tests."""
     started = time.time()
     start_net = load_net(task.start_net_file)
     env = Env(task, start_net)
@@ -50,8 +48,10 @@ def run_episode(task, model_cfg, hint: bool, client=None):
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user},
     ]
-    check_context = client is None
     client = client or ChatClient(model_cfg)
+    count = token_counter or make_token_counter(TOOL_SCHEMAS)
+    context_events = []
+    max_prompt_tokens = 0
     turns = []
     usages = []
     stop = "max_turns"
@@ -61,14 +61,14 @@ def run_episode(task, model_cfg, hint: bool, client=None):
     episode_id = f"{task.id}-{int(started * 1000)}"
 
     for turn in range(30):
-        if model_cfg.name == "orchestrator-8b" and check_context:
-            tok = orchestrator_tokenizer(model_cfg.model_id)
-            encoded = tok.apply_chat_template(messages, tools=TOOL_SCHEMAS, tokenize=True, add_generation_prompt=True)
-            n_tokens = len(encoded["input_ids"] if hasattr(encoded, "keys") and "input_ids" in encoded else encoded)
-            if n_tokens + model_cfg.max_output_tokens > 40960:
-                stop = "context_overflow"
-                context_overflow = True
-                break
+        fit = fit_context(messages, count)
+        for event in fit["events"]:
+            context_events.append(dict(event, turn=turn))
+        max_prompt_tokens = max(max_prompt_tokens, fit["tokens"])
+        if fit["overflow"]:
+            stop = "context_overflow"
+            context_overflow = True
+            break
         try:
             out = client.complete(messages, episode_id)
         except Exception as exc:
@@ -87,7 +87,7 @@ def run_episode(task, model_cfg, hint: bool, client=None):
         messages.append(assistant)
         completion_tokens = int((out.get("usage") or {}).get("completion_tokens", 0) or 0)
         truncated = out.get("finish_reason") == "length" or completion_tokens >= model_cfg.max_output_tokens
-        turns.append({"turn": turn, "content": out["content"], "reasoning": out["reasoning"], "tool_calls": out["tool_calls"], "usage": out["usage"], "cost_usd": out.get("cost_usd", 0.0), "finish_reason": out.get("finish_reason"), "truncated": truncated})
+        turns.append({"turn": turn, "content": out["content"], "reasoning": out["reasoning"], "tool_calls": out["tool_calls"], "usage": out["usage"], "cost_usd": out.get("cost_usd", 0.0), "finish_reason": out.get("finish_reason"), "truncated": truncated, "prompt_tokens": fit["tokens"]})
         truncation_streak = truncation_streak + 1 if truncated else 0
         if truncation_streak >= 3:
             stop = "truncation"
@@ -124,6 +124,8 @@ def run_episode(task, model_cfg, hint: bool, client=None):
         flags.append("no_submit")
     if context_overflow:
         flags.append("context_overflow")
+    if context_events:
+        flags.append("context_truncated")
     total_cost = sum(float(t.get("cost_usd", 0.0)) for t in turns)
     trace = {
         "task_id": task.id,
@@ -146,6 +148,8 @@ def run_episode(task, model_cfg, hint: bool, client=None):
         "flags": flags,
         "submitted": env.done,
         "tool_calls_used": env.calls_used,
+        "context_events": context_events,
+        "max_prompt_tokens": max_prompt_tokens,
         **weight_change_counts(start_net, env.net),
     }
     trace["leak_flags"] = leak_flags(trace)

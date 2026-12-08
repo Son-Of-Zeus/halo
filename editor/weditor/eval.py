@@ -51,7 +51,8 @@ def summarize_rows(rows,seed):
  def mean(xs):
   xs=list(xs)
   return sum(xs)/len(xs) if xs else 0
- return {'n':len(rows),'mean_reward':mean(float(r.get('reward',0)) for r in rows),'pass_rate':mean(float(r.get('reward',0))>=.9 for r in rows),'rule_break_rate':mean(float((r.get('grade') or {}).get('rule_break_rate',0) or 0) for r in rows),'weights_changed':mean(float(r.get('weights_changed') or 0) for r in rows),'subtypes':{k:{'n':len(v),'mean_reward':mean(float(r.get('reward',0)) for r in v),'pass_rate':mean(float(r.get('reward',0))>=.9 for r in v)} for k,v in groups.items()},'seed':seed}
+ from collections import Counter
+ return {'stop_reasons':dict(Counter(r.get('stop_reason') for r in rows)),'context_truncated':sum('context_truncated' in (r.get('flags') or []) for r in rows),'context_overflow':sum(r.get('stop_reason')=='context_overflow' for r in rows),'n':len(rows),'mean_reward':mean(float(r.get('reward',0)) for r in rows),'pass_rate':mean(float(r.get('reward',0))>=.9 for r in rows),'rule_break_rate':mean(float((r.get('grade') or {}).get('rule_break_rate',0) or 0) for r in rows),'weights_changed':mean(float(r.get('weights_changed') or 0) for r in rows),'subtypes':{k:{'n':len(v),'mean_reward':mean(float(r.get('reward',0)) for r in v),'pass_rate':mean(float(r.get('reward',0))>=.9 for r in v)} for k,v in groups.items()},'seed':seed}
 
 def run_eval(args):
  os.environ["VLLM_SERVER_URL"]=args.server_url
