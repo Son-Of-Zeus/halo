@@ -3,6 +3,7 @@ so the served prompt matches the SFT render, which keeps <think> for earlier tur
 import json
 
 import httpx
+import pytest
 
 from weditor.llm import ChatClient
 from weditor.models import get_model
@@ -79,3 +80,56 @@ def test_empty_reasoning_adds_no_field():
     assert trace["stop_reason"] == "submit"
     for m in assistants(seen[1]["messages"]) + assistants(trace["messages"]):
         assert "reasoning_content" not in m
+
+
+THINK_OPEN = "<think>"
+
+
+def render_prompt(messages):
+    """Prompt text exactly as Orchestrator's chat template writes it (tool definitions included)."""
+    from weditor.context import orchestrator_tokenizer
+    from weditor.tools import TOOL_SCHEMAS
+
+    return orchestrator_tokenizer().apply_chat_template(messages, tools=TOOL_SCHEMAS, tokenize=False, add_generation_prompt=True)
+
+
+@pytest.mark.parametrize("blank", ["\n", "\n\n", ""])
+def test_whitespace_only_reasoning_is_not_sent_back_and_renders_without_think_tag(blank):
+    responses = [
+        completion(content="", reasoning=blank, calls=[tool_call("describe_network", {}, 0)]),
+        completion(content="", reasoning="Then I measure it.", calls=[tool_call("submit", {}, 1)]),
+    ]
+    trace, seen = run(responses)
+    assert trace["stop_reason"] == "submit"
+    # the next request does not carry a reasoning_content field for the blank turn
+    sent_2 = assistants(seen[1]["messages"])
+    assert len(sent_2) == 1
+    assert "reasoning_content" not in sent_2[0]
+    # and the rendered prompt shows that earlier turn with no <think> tag at all
+    prompt = render_prompt(seen[1]["messages"])
+    assert THINK_OPEN not in prompt
+    assert "</think>" not in prompt
+    # the stored trace matches what was sent; the raw turn record keeps the original string
+    assert "reasoning_content" not in assistants(trace["messages"])[0]
+    assert trace["turns"][0]["reasoning"] == blank
+
+
+def test_real_reasoning_is_still_sent_back_unchanged_next_to_blank_turns():
+    real = "\nFirst I describe the network.\n"
+    responses = [
+        completion(content="", reasoning=real, calls=[tool_call("describe_network", {}, 0)]),
+        completion(content="", reasoning="\n", calls=[tool_call("run_target", {"n": 64}, 1)]),
+        completion(content="", reasoning="Done.", calls=[tool_call("submit", {}, 2)]),
+    ]
+    trace, seen = run(responses)
+    assert trace["stop_reason"] == "submit"
+    # third request: turn 0 keeps its reasoning verbatim (leading/trailing newlines not stripped), turn 1 has none
+    sent_3 = assistants(seen[2]["messages"])
+    assert "reasoning_content" in sent_3[0] and sent_3[0]["reasoning_content"] == real
+    assert "reasoning_content" not in sent_3[1]
+    prompt = render_prompt(seen[2]["messages"])
+    assert prompt.count(THINK_OPEN) == 1
+    assert "<think>\nFirst I describe the network.\n</think>" in prompt
+    stored = assistants(trace["messages"])
+    assert stored[0]["reasoning_content"] == real
+    assert "reasoning_content" not in stored[1]

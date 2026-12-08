@@ -432,3 +432,14 @@ Local test note: the real nets (`editor/data/`) are not in the repo. The tests w
 - Context impact, 177 SFT rows, prompt before the last assistant turn: max prompt 28,037 -> 32,777 tokens; rows over 28,000: 1 -> 3; rows over 32,768: 0 -> 1; rows where the live rule ends in `context_overflow`: 0.
 - Risk: truncation only replaces tool outputs, never reasoning. When every turn has 1,000 or more reasoning tokens, a worst-case 40-call episode ends in `context_overflow` (CNN after 33 calls, CartPole after 34). At the realistic teacher lengths (median 12, p90 465 tokens per turn over all turns) all 40 calls fit. In the 177 rows, with every cuttable tool output replaced, the remaining prompt is at most 12,944 tokens, so reasoning alone does not overflow there.
 - Still different: 13 of 118 teacher rows contain later `user` messages (nudges). The template drops the reasoning of assistant turns before the last user message, so these rows still differ slightly between training and inference.
+
+## 21. Blank reasoning sent back as empty `<think>` blocks (Dec 8)
+
+Finding (CPU check on the H200 base eval traces, `orchestrator-eval-h200/seed{0,1,2}`):
+- 3,529 of 4,137 assistant turns (85.3%) produced only whitespace reasoning (`"\n"` 3,484, `"\n\n"` 45). vLLM 0.34.0 returns that whitespace rather than an empty string. The runner's `if out.get("reasoning"):` is true for `"\n"`, so it stored `reasoning_content = "\n"`, and the Orchestrator template renders such a history turn as an empty `<think>\n\n</think>` block.
+- Counted over all later-turn prompts, 82.6% of the earlier assistant blocks were empty think blocks; all 180 episodes had at least one. The earlier base run (before Option A) and the teacher SFT rows (`teacher-train.filtered.jsonl`, 130 rows) have none: their turns without reasoning render with no think tag.
+- Not the cause of the turn-1 reasoning drop: turn 0 had real reasoning in all 180 episodes, yet turn 1 reasoned in only 11/180 (6.1%) in the H200 run, against 180/180 in the earlier base run. Later turns reasoned in 9.9% of cases after an empty previous block and 14.5% after a real one. A turn tends to reason when it is the first assistant turn after a user message (the task, or a nudge: 11/11 after a nudge).
+
+Fix:
+- `editor/weditor/runner.py` and the staging mirror: `if out.get("reasoning"):` -> `if (out.get("reasoning") or "").strip():`. A non-blank reasoning string is stored unchanged (not stripped). The turn record in the trace still keeps the raw reasoning.
+- Tests: `editor/tests/test_reasoning_roundtrip.py` checks that `"\n"`, `"\n\n"` and `""` add no `reasoning_content` and render with no `<think>` tag, and that real reasoning is still sent back verbatim.
