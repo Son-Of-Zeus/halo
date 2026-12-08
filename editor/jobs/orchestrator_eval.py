@@ -25,7 +25,7 @@ MODEL = "nvidia/Nemotron-Orchestrator-8B"
 VLLM_VERSION = "0.34.0"
 PORT = 8000
 ROOT = Path("/tmp/weditor_job")
-UPLOAD_DIR = "orchestrator-eval-h200"
+UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "").strip().strip("/") or "orchestrator-eval-h200"
 
 
 def parse_seeds(text=None):

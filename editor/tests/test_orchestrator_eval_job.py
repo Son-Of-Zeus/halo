@@ -55,3 +55,14 @@ def test_upload_goes_to_new_per_seed_folder(monkeypatch, tmp_path):
         ("file", str(tmp_path / "vllm.log"), "orchestrator-eval-h200/seed1/vllm.log"),
     ]
     assert not any(c[2].startswith("orchestrator-eval/") for c in calls)
+
+
+def test_upload_dir_env_selects_a_new_folder(monkeypatch):
+    job = load_job()
+    monkeypatch.delenv("UPLOAD_DIR", raising=False)
+    assert job.UPLOAD_DIR == "orchestrator-eval-h200"
+    monkeypatch.setenv("UPLOAD_DIR", "orchestrator-eval-h200-noreason")
+    job = load_job()
+    assert job.UPLOAD_DIR == "orchestrator-eval-h200-noreason"
+    monkeypatch.setenv("UPLOAD_DIR", "  ")
+    assert load_job().UPLOAD_DIR == "orchestrator-eval-h200"

@@ -133,3 +133,39 @@ def test_real_reasoning_is_still_sent_back_unchanged_next_to_blank_turns():
     stored = assistants(trace["messages"])
     assert stored[0]["reasoning_content"] == real
     assert "reasoning_content" not in stored[1]
+
+
+def _three_real_turns():
+    return [
+        completion(content="", reasoning="First I describe the network.", calls=[tool_call("describe_network", {}, 0)]),
+        completion(content="", reasoning="Then I measure it.", calls=[tool_call("run_target", {"n": 64}, 1)]),
+        completion(content="", reasoning="Done.", calls=[tool_call("submit", {}, 2)]),
+    ]
+
+
+def test_send_reasoning_switch_defaults_on_and_sends_reasoning_back(monkeypatch):
+    monkeypatch.delenv("WEDITOR_SEND_REASONING", raising=False)
+    trace, seen = run(_three_real_turns())
+    assert trace["send_reasoning"] is True
+    sent_3 = assistants(seen[2]["messages"])
+    assert [m.get("reasoning_content") for m in sent_3] == ["First I describe the network.", "Then I measure it."]
+    monkeypatch.setenv("WEDITOR_SEND_REASONING", "1")
+    trace, seen = run(_three_real_turns())
+    assert trace["send_reasoning"] is True
+    assert [m.get("reasoning_content") for m in assistants(seen[2]["messages"])] == ["First I describe the network.", "Then I measure it."]
+
+
+def test_send_reasoning_switch_off_never_sends_reasoning_back_but_trace_records_it(monkeypatch):
+    monkeypatch.setenv("WEDITOR_SEND_REASONING", "0")
+    trace, seen = run(_three_real_turns())
+    assert trace["stop_reason"] == "submit"
+    assert trace["send_reasoning"] is False
+    for request in seen:
+        for m in assistants(request["messages"]):
+            assert "reasoning_content" not in m
+    for m in assistants(trace["messages"]):
+        assert "reasoning_content" not in m
+    # the prompt the model sees has no <think> block from earlier turns
+    assert THINK_OPEN not in render_prompt(seen[2]["messages"])
+    # the trace still records the reasoning of every turn
+    assert [t["reasoning"] for t in trace["turns"]] == ["First I describe the network.", "Then I measure it.", "Done."]

@@ -443,3 +443,9 @@ Finding (CPU check on the H200 base eval traces, `orchestrator-eval-h200/seed{0,
 Fix:
 - `editor/weditor/runner.py` and the staging mirror: `if out.get("reasoning"):` -> `if (out.get("reasoning") or "").strip():`. A non-blank reasoning string is stored unchanged (not stripped). The turn record in the trace still keeps the raw reasoning.
 - Tests: `editor/tests/test_reasoning_roundtrip.py` checks that `"\n"`, `"\n\n"` and `""` add no `reasoning_content` and render with no `<think>` tag, and that real reasoning is still sent back verbatim.
+
+## 22. Switch to turn off sending reasoning back (Dec 8; approved by Pranav)
+
+- `WEDITOR_SEND_REASONING` (default `"1"`, on). With `"0"`, `run_episode` never attaches `reasoning_content` to history assistant turns, so the model sees earlier turns without their reasoning (the pre-Option-A inference format). The trace's `turns` still record each turn's reasoning, and the trace records `send_reasoning: true/false`. Code: `editor/weditor/runner.py` and the staging mirror. Tests in `editor/tests/test_reasoning_roundtrip.py`.
+- `editor/jobs/orchestrator_eval.py`: the results upload folder comes from `UPLOAD_DIR` (default `orchestrator-eval-h200`), so a variant run can upload to a new folder such as `orchestrator-eval-h200-noreason` without touching earlier results. Test in `editor/tests/test_orchestrator_eval_job.py`.
+- Purpose: one H200 seed-0 run with `WEDITOR_SEND_REASONING=0`, to see whether sending earlier reasoning back is what makes the base model stop reasoning after turn 1.

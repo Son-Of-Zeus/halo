@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -33,6 +34,12 @@ def _content(msg):
     return msg.get("content") or ""
 
 
+def send_reasoning_enabled():
+    """Env switch WEDITOR_SEND_REASONING (default "1"): when "0", earlier-turn reasoning is not
+    attached to the history sent back to the model. The trace's turns still record reasoning."""
+    return os.environ.get("WEDITOR_SEND_REASONING", "1").strip() != "0"
+
+
 def run_episode(task, model_cfg, hint: bool, client=None, token_counter=None):
     """Run one episode. Before every model call the prompt is measured with Orchestrator's
     tokenizer (whichever model runs) and shortened by weditor.context.fit_context, so teacher
@@ -58,6 +65,7 @@ def run_episode(task, model_cfg, hint: bool, client=None, token_counter=None):
     no_tool_streak = 0
     truncation_streak = 0
     context_overflow = False
+    send_reasoning = send_reasoning_enabled()
     episode_id = f"{task.id}-{int(started * 1000)}"
 
     for turn in range(30):
@@ -77,7 +85,7 @@ def run_episode(task, model_cfg, hint: bool, client=None, token_counter=None):
             break
         usages.append(out["usage"])
         assistant = {"role": "assistant", "content": out["content"]}
-        if (out.get("reasoning") or "").strip():
+        if send_reasoning and (out.get("reasoning") or "").strip():
             assistant["reasoning_content"] = out["reasoning"]
         if not out["content"] and not out["tool_calls"]:
             assistant["content"] = "[empty response]"
@@ -152,6 +160,7 @@ def run_episode(task, model_cfg, hint: bool, client=None, token_counter=None):
         "tool_calls_used": env.calls_used,
         "context_events": context_events,
         "max_prompt_tokens": max_prompt_tokens,
+        "send_reasoning": send_reasoning,
         **weight_change_counts(start_net, env.net),
     }
     trace["leak_flags"] = leak_flags(trace)
