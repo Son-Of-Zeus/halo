@@ -1,0 +1,8 @@
+{
+  "network_sha_overlap": [],
+  "ok": true,
+  "spec_pair_overlap_count": 0,
+  "task_id_overlap": [],
+  "test_tasks": 60,
+  "train_tasks": 420
+}

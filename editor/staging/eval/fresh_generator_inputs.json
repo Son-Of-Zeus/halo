@@ -1,0 +1,21 @@
+{
+  "command": "python -m weditor.eval fresh --seed N",
+  "example_seed": 999,
+  "seed999_time_sec": 6.199238061904907,
+  "test_mix": {
+    "cartpole_rule": 15,
+    "cnn": {
+      "negate": 5,
+      "redirect": 5,
+      "remove": 5,
+      "scale": 5,
+      "shuffle": 5
+    },
+    "mlp": {
+      "negate": 5,
+      "redirect": 5,
+      "remove": 5,
+      "shuffle": 5
+    }
+  }
+}

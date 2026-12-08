@@ -114,3 +114,12 @@ keys/
 
 # Halo Competition: raw agent sessions stay out of git; the manifest says where the redacted archive goes
 /trajectories/
+
+# halo-weditor
+editor/.env
+editor/.env.*
+editor/results/
+editor/data/vision_datasets/
+editor/data/raw/
+editor/**/*.safetensors
+editor/**/*.pt
