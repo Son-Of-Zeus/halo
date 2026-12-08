@@ -1,4 +1,4 @@
-import argparse,json,time,os
+import argparse,dataclasses,json,time,os
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor,as_completed
 import torch
@@ -58,7 +58,10 @@ def summarize_rows(rows,seed):
 def run_eval(args):
  os.environ["VLLM_SERVER_URL"]=args.server_url
  path='tasks/test/tasks.jsonl' if args.tasks=='test' else f'tasks/fresh/tasks_seed{args.tasks.split(":",1)[1]}.jsonl'
- tasks=load_tasks(path);cfg=get_model(args.model);out=Path(args.out);out.mkdir(parents=True,exist_ok=True)
+ tasks=load_tasks(path);cfg=get_model(args.model)
+ # --model-id: the name the vLLM server knows (e.g. a --lora-modules name). Default: the config's own model_id.
+ if getattr(args,'model_id',None):cfg=dataclasses.replace(cfg,model_id=args.model_id)
+ out=Path(args.out);out.mkdir(parents=True,exist_ok=True)
  rows=[]
  # Load the tokenizer once here: worker threads importing transformers at the same time can fail.
  orchestrator_tokenizer()
@@ -84,6 +87,6 @@ def fresh(args):
 def main():
  p=argparse.ArgumentParser();sub=p.add_subparsers(dest='cmd',required=True)
  f=sub.add_parser('fresh');f.add_argument('--seed',type=int,required=True)
- r=sub.add_parser('run');r.add_argument('--server-url',default=os.environ.get('VLLM_SERVER_URL','http://127.0.0.1:8000'));r.add_argument('--model',default='orchestrator-8b');r.add_argument('--seed',type=int,required=True);r.add_argument('--tasks',required=True);r.add_argument('--concurrency',type=int,default=16);r.add_argument('--out',required=True)
+ r=sub.add_parser('run');r.add_argument('--server-url',default=os.environ.get('VLLM_SERVER_URL','http://127.0.0.1:8000'));r.add_argument('--model',default='orchestrator-8b');r.add_argument('--model-id',default=None,help="override the 'model' field sent to the server, e.g. a vLLM LoRA name");r.add_argument('--seed',type=int,required=True);r.add_argument('--tasks',required=True);r.add_argument('--concurrency',type=int,default=16);r.add_argument('--out',required=True)
  a=p.parse_args();fresh(a) if a.cmd=='fresh' else run_eval(a)
 if __name__=='__main__':main()
