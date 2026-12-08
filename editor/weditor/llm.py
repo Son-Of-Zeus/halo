@@ -85,7 +85,7 @@ class ChatClient:
             base = base_url or os.environ.get("VLLM_SERVER_URL", "http://127.0.0.1:8000")
             self.base_url = base.rstrip("/") + "/v1/chat/completions"
             self.key = "EMPTY"
-        self.client = httpx.Client(timeout=120.0, transport=transport)
+        self.client = httpx.Client(timeout=600.0, transport=transport)
 
     def complete(self, messages, episode_id, tokenizer_count=None):
         payload = {

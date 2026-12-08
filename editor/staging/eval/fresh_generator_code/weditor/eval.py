@@ -6,6 +6,7 @@ from weditor.tasks import ROOT,load_tasks,load_net,save_tasks
 from weditor.runner import run_episode
 from weditor.models import get_model
 from weditor.llm import ChatClient
+from weditor.context import orchestrator_tokenizer
 
 def changed_count(a,b):
  n=added=removed=0
@@ -59,6 +60,8 @@ def run_eval(args):
  path='tasks/test/tasks.jsonl' if args.tasks=='test' else f'tasks/fresh/tasks_seed{args.tasks.split(":",1)[1]}.jsonl'
  tasks=load_tasks(path);cfg=get_model(args.model);out=Path(args.out);out.mkdir(parents=True,exist_ok=True)
  rows=[]
+ # Load the tokenizer once here: worker threads importing transformers at the same time can fail.
+ orchestrator_tokenizer()
  with ThreadPoolExecutor(max_workers=args.concurrency) as ex:
   futs={ex.submit(one,t,cfg,args.seed):t for t in tasks}
   for f in as_completed(futs):

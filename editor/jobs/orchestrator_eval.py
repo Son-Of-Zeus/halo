@@ -11,7 +11,7 @@
 #   "huggingface-hub",
 # ]
 # ///
-"""HF Jobs entry: serve Nemotron-Orchestrator-8B with vLLM and run TEST evaluation seeds 0, 1, 2."""
+"""HF Jobs entry: serve Nemotron-Orchestrator-8B with vLLM and run TEST evaluation for the seeds in SEEDS (default "0,1,2"), one after another."""
 import json
 import os
 import shutil
@@ -25,6 +25,15 @@ MODEL = "nvidia/Nemotron-Orchestrator-8B"
 VLLM_VERSION = "0.34.0"
 PORT = 8000
 ROOT = Path("/tmp/weditor_job")
+UPLOAD_DIR = "orchestrator-eval-h200"
+
+
+def parse_seeds(text=None):
+    text = os.environ.get("SEEDS", "0,1,2") if text is None else text
+    seeds = [int(x) for x in text.split(",") if x.strip()]
+    if not seeds:
+        raise ValueError("SEEDS is empty")
+    return seeds
 
 
 def copy_inputs():
@@ -53,16 +62,20 @@ def wait_port(proc, log):
     raise TimeoutError("vLLM did not start")
 
 
-def upload_results():
+def upload_results(seeds):
+    """Upload each seed to orchestrator-eval-h200/seed{N}; the older orchestrator-eval/ folder is left alone."""
     from huggingface_hub import HfApi
     api = HfApi()
     user = api.whoami()["name"]
     repo = f"{user}/halo-weditor-eval-results"
     api.create_repo(repo, repo_type="dataset", private=True, exist_ok=True)
-    if (ROOT / "results").exists():
-        api.upload_folder(repo_id=repo, repo_type="dataset", folder_path=str(ROOT / "results"), path_in_repo="orchestrator-eval")
-    if (ROOT / "vllm.log").exists():
-        api.upload_file(repo_id=repo, repo_type="dataset", path_or_fileobj=str(ROOT / "vllm.log"), path_in_repo="orchestrator-eval/vllm.log")
+    for seed in seeds:
+        dest = f"{UPLOAD_DIR}/seed{seed}"
+        if (ROOT / "results" / f"eval_seed{seed}").exists():
+            api.upload_folder(repo_id=repo, repo_type="dataset", folder_path=str(ROOT / "results" / f"eval_seed{seed}"), path_in_repo=dest)
+        if (ROOT / "vllm.log").exists():
+            api.upload_file(repo_id=repo, repo_type="dataset", path_or_fileobj=str(ROOT / "vllm.log"), path_in_repo=f"{dest}/vllm.log")
+        print(f"UPLOADED {repo}/{dest}", flush=True)
     return repo
 
 
@@ -88,6 +101,8 @@ def seed_previous_results():
 
 
 def main():
+    seeds = parse_seeds()
+    print(f"SEEDS {seeds}", flush=True)
     copy_inputs()
     os.environ["PYTHONPATH"] = str(ROOT)
     sys.path.insert(0, str(ROOT))
@@ -125,19 +140,12 @@ def main():
             raise RuntimeError("format check produced no tool_calls: " + json.dumps(message)[:1000])
         print("FORMAT_CHECK_OK tool_calls present", flush=True)
         
-        procs = {}
-        starts = {}
-        for seed in [0, 1, 2]:
-            starts[seed] = time.time()
-            procs[seed] = subprocess.Popen([sys.executable, "-m", "weditor.eval", "run", "--server-url", os.environ["VLLM_SERVER_URL"], "--model", "orchestrator-8b", "--seed", str(seed), "--tasks", "test", "--concurrency", "16", "--out", f"results/eval_seed{seed}"], cwd=ROOT)
-        errors = []
-        for seed, proc in procs.items():
-            code = proc.wait()
-            print(f"EVAL_SEED {seed} WALL_TIME_SEC {time.time()-starts[seed]}", flush=True)
+        for seed in seeds:  # one seed at a time; stop at the first failure
+            start = time.time()
+            code = subprocess.run([sys.executable, "-m", "weditor.eval", "run", "--server-url", os.environ["VLLM_SERVER_URL"], "--model", "orchestrator-8b", "--seed", str(seed), "--tasks", "test", "--concurrency", "16", "--out", f"results/eval_seed{seed}"], cwd=ROOT).returncode
+            print(f"EVAL_SEED {seed} WALL_TIME_SEC {time.time()-start}", flush=True)
             if code:
-                errors.append(f"seed {seed} exit {code}")
-        if errors:
-            raise RuntimeError("; ".join(errors))
+                raise RuntimeError(f"seed {seed} exit {code}")
     except Exception as exc:
         error = exc
         print("JOB_ERROR " + str(exc)[:2000], flush=True)
@@ -148,8 +156,8 @@ def main():
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
-        repo = upload_results()
-        summary = {"model": MODEL, "vllm": VLLM_VERSION, "repo": repo, "error": str(error) if error else None, "results": str(ROOT / "results")}
+        repo = upload_results(seeds)
+        summary = {"seeds": seeds, "model": MODEL, "vllm": VLLM_VERSION, "repo": repo, "error": str(error) if error else None, "results": str(ROOT / "results")}
         print("SUMMARY_JSON_BEGIN", flush=True)
         print(json.dumps(summary, sort_keys=True), flush=True)
         print("SUMMARY_JSON_END", flush=True)
