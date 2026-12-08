@@ -3,6 +3,8 @@ from pathlib import Path
 from collections import Counter,defaultdict
 from weditor.filters import keep_trace
 from weditor.runner import export_sft_row
+from weditor.context import TRUNCATION_THRESHOLD, orchestrator_tokenizer, trace_max_prompt_tokens
+from weditor.tools import TOOL_SCHEMAS
 R=Path(__file__).resolve().parent.parent
 
 def rows(p):return [json.loads(x) for x in open(p) if x.strip()]
@@ -15,6 +17,8 @@ def main():
  kept=[];drop=Counter()
  for r in teacher:
   ok,rs=keep_trace(r)
+  # Old teacher traces were made without live truncation: never cut them, drop rows over 28k at any turn.
+  if ok and trace_max_prompt_tokens(r,TOOL_SCHEMAS,orchestrator_tokenizer())>TRUNCATION_THRESHOLD:ok=False;rs=rs+['prompt_over_28k']
   if ok:kept.append(r)
   for x in rs:drop[x]+=1
  byt=defaultdict(list)
