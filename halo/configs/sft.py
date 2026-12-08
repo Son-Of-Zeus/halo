@@ -59,6 +59,14 @@ class ConversationRenderArguments(ValidatedConfig):
             "user message."
         },
     )
+    mask_assistant_turns_before_nudge: bool = field(
+        default=False,
+        metadata={
+            "help": "Emit a per-row `labels` column that ignores the assistant turns before the row's last user message "
+            "containing 'Call a tool, or call submit.' (turns whose <think> block the template drops). Needs "
+            "assistant_message_template and packing; rows without the nudge are unchanged."
+        },
+    )
     interleaved_thinking: bool = field(
         default=False,
         metadata={

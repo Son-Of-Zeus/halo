@@ -658,12 +658,20 @@ def prepare_chat_text_split(
             max_length=training_config.max_length,
             eos_token_ids=eos_token_ids,
             teacher_tokenizer=teacher_tokenizer,
+            nudge_loss_mask_template=(
+                args.assistant_message_template if getattr(args, "mask_assistant_turns_before_nudge", False) else None
+            ),
             **render_kwargs,
         ),
         # sorted: this list feeds the coordinated-map cache key, and set order is hash-randomized per process.
         remove_columns=sorted(set(ds["train"].column_names)),
         desc=desc,
-        cache_key_extras={**render_kwargs, "add_generation_prompt": False, "eos_token_ids": sorted(eos_token_ids)},
+        cache_key_extras={
+            **render_kwargs,
+            "add_generation_prompt": False,
+            "eos_token_ids": sorted(eos_token_ids),
+            "nudge_loss_mask": bool(getattr(args, "mask_assistant_turns_before_nudge", False)),
+        },
         num_proc=resolve_map_num_proc(training_config.dataset_num_proc),
     )
     return ds["train"], ds["test"]

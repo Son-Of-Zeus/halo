@@ -14,6 +14,7 @@ from halo.data.chat_render import (
     tokenize_training_conversation,
     warn_if_reply_misses_generation_prompt,
 )
+from halo.data.completion_spans import PACKED_SPAN_POLICY, resolve_completion_spans, resolve_span_bounds
 from halo.data.conversation import (
     TEMPLATE_COLUMN_KNOBS,
     chat_template_kwargs,
@@ -22,6 +23,8 @@ from halo.data.conversation import (
 )
 from halo.data.pipeline.rejected_rows import build_rejection_row
 from halo.data.token_alignment import ALIGNED_ROW_COLUMNS, tokenize_aligned_training_conversation
+from halo.data.turn_markers import tokenize_response_template
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.models.introspection.context_window import is_bounded_length
 
 _TEXT_RENDER_KNOBS = (
@@ -135,6 +138,66 @@ def prepare_generative_row(row, tokenizer, max_length, tools_field=None, reasoni
     )
 
 
+# The weditor harness's mid-episode reminder. Assistant turns before a row's last one lose their <think> block in the
+# template, so they are masked out of the loss through a ``labels`` column the packing collator respects.
+NUDGE_TEXT = "Call a tool, or call submit."
+
+
+def pre_nudge_assistant_ordinals(conversation: list[dict[str, Any]]) -> list[int] | None:
+    """Ordinals (among assistant messages) of the assistant turns before the conversation's last nudge user message;
+    ``None`` when the conversation has no nudge."""
+    last_nudge = None
+    for i, message in enumerate(conversation):
+        content = message.get("content")
+        if message.get("role") == "user" and isinstance(content, str) and NUDGE_TEXT in content:
+            last_nudge = i
+    if last_nudge is None:
+        return None
+    ordinals, seen = [], 0
+    for i, message in enumerate(conversation):
+        if message.get("role") == "assistant":
+            if i < last_nudge:
+                ordinals.append(seen)
+            seen += 1
+    return ordinals
+
+
+def nudge_masked_labels(
+    input_ids: list[int],
+    conversation: list[dict[str, Any]],
+    tokenizer: PreTrainedTokenizer,
+    eos_token_ids: frozenset[int],
+    assistant_message_template: str,
+) -> list[int]:
+    """``input_ids`` copied, with -100 over each completion span before the last nudge (the whole span, its closing
+    token included). Rows without a nudge keep every id, so the collator's completion-only mask is unchanged."""
+    labels = list(input_ids)
+    ordinals = pre_nudge_assistant_ordinals(conversation)
+    if not ordinals:
+        return labels
+    response_token_ids = tokenize_response_template(assistant_message_template, tokenizer)
+    span_bounds = resolve_span_bounds(tokenizer, response_token_ids, eos_token_ids)
+    starts, ends = resolve_completion_spans(
+        labels,
+        response_token_ids,
+        eos_token_ids,
+        span_bounds=span_bounds,
+        **PACKED_SPAN_POLICY,
+    )
+    assistant_turns = sum(1 for message in conversation if message.get("role") == "assistant")
+    if len(starts) != assistant_turns:
+        raise ValueError(
+            f"Nudge loss mask: found {len(starts)} completion spans for {assistant_turns} assistant turns, so spans "
+            "cannot be matched to turns. Check assistant_message_template."
+        )
+    for ordinal in ordinals:
+        start, end = starts[ordinal], ends[ordinal]
+        if end == -1:
+            end = len(labels) - 1
+        labels[start : end + 1] = [LABEL_IGNORE_INDEX] * (end - start + 1)
+    return labels
+
+
 def build_chat_row_processor(
     tokenizer: PreTrainedTokenizer,
     max_length: int,
@@ -148,6 +211,7 @@ def build_chat_row_processor(
     *,
     eos_token_ids: frozenset[int],
     teacher_tokenizer: PreTrainedTokenizer | None = None,
+    nudge_loss_mask_template: str | None = None,
 ) -> Callable[[dict[str, Any]], dict[str, Any]]:
     """A row map that chat-templates and tokenizes; a row over ``max_length`` becomes the typed rejection row.
     ``eos_token_ids`` are the model's terminators, which decide whether a training row's last turn is closed. A
@@ -156,6 +220,11 @@ def build_chat_row_processor(
     if not add_generation_prompt:
         warn_if_reply_misses_generation_prompt(tokenizer)
     none_example = build_rejection_row(tokenizer, truncation=True, padding=False, max_length=max_length)
+    if nudge_loss_mask_template is not None and add_generation_prompt:
+        raise ValueError("mask_assistant_turns_before_nudge applies to training rows, not generation prompts.")
+    if nudge_loss_mask_template is not None:
+        # Same columns on rejected rows, so a worker whose first batch is all rejected infers the labels type.
+        none_example["labels"] = [LABEL_IGNORE_INDEX]
     if teacher_tokenizer is not None:
         none_example.update({name: np.zeros(1, dtype=np.int32) for name in ALIGNED_ROW_COLUMNS})
     knobs = {
@@ -193,6 +262,15 @@ def build_chat_row_processor(
             tokenized = tokenize_row(row)
         if max(len(tokenized["input_ids"]), len(tokenized.get("teacher_input_ids", ()))) > max_length:
             return none_example.copy()
+        if nudge_loss_mask_template is not None:
+            tokenized = dict(tokenized)
+            tokenized["labels"] = nudge_masked_labels(
+                list(tokenized["input_ids"]),
+                resolve_json_value(row[conversation_field]),
+                tokenizer,
+                eos_token_ids,
+                nudge_loss_mask_template,
+            )
         return tokenized
 
     return process_row

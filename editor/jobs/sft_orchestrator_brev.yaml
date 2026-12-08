@@ -1,4 +1,7 @@
 # DRAFT — not run. SFT for nvidia/Nemotron-Orchestrator-8B on NVIDIA Brev.
+#
+# Launch plan: first do a smoke run on Brev (max_steps ~3, log_decoded_samples: true) and check the
+# decoded samples (<think> blocks, tool tags, loss mask) before starting the full run.
 # Launch (on a Brev GPU instance, from the repo root, with the Halo hopper image or a matching
 # torch/transformers stack):
 #   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
@@ -18,13 +21,16 @@ model_name_or_path: nvidia/Nemotron-Orchestrator-8B
 
 # --- Dataset ---
 dataset:
-- editor/results/scripted_honest/sft_final_155.jsonl  # local; must exist on the Brev box (results/ is gitignored)
+- editor/results/scripted_honest/sft_final_155_v3.jsonl  # local; must exist on the Brev box (results/ is gitignored)
 conversation_field: prompt
 tools_field: tools
 assistant_message_template: "<|im_start|>assistant\n"
 # Orchestrator's Qwen3 template keeps earlier <think> blocks in a tool loop by default (one user
 # message). interleaved_thinking is a GLM-only clear_thinking=False switch; leave it off.
 interleaved_thinking: false
+# Mask the assistant turns before a row's last "Call a tool, or call submit." nudge out of the loss
+# (those turns lose their <think> block in the template). Needs packing.
+mask_assistant_turns_before_nudge: true
 train_on_completions_only: true
 test_size: 0.05
 
@@ -44,11 +50,11 @@ lora_target_modules:
 # --- Training ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-gradient_accumulation_steps: 8
+gradient_accumulation_steps: 4
 num_train_epochs: 3.0
 learning_rate: 1.0e-04
 lr_scheduler_type: cosine
-warmup_steps: 20
+warmup_steps: 0.1
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
@@ -59,13 +65,19 @@ packing: true
 
 # --- Output ---
 output_dir: checkpoints/sft-orchestrator-8b-weditor
-eval_strategy: steps
-eval_steps: 50
-save_total_limit: 2
+eval_strategy: epoch
+save_strategy: epoch
+save_total_limit: 3
 save_only_model: true
 logging_steps: 1
 logging_first_step: true
 report_to: none
+
+# --- Precision & reproducibility ---
+bf16: true
+seed: 42
+data_seed: 42
+max_grad_norm: 1.0
 
 # --- Data ---
 dataloader_num_workers: 2

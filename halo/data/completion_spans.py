@@ -341,6 +341,11 @@ def resolve_spans_or_warn(
     return response_starts, eos_ends
 
 
+def _is_ignored(value) -> bool:
+    """Whether one label entry is the ignore index (a pre-masked label the closing-token restore must not undo)."""
+    return bool(value == LABEL_IGNORE_INDEX)
+
+
 def build_span_labels(values, input_ids, spans: tuple[list[int], list[int]] | None, *, restore_end: bool = False):
     """``values`` inside each span, the ignore index elsewhere (everywhere when ``spans`` is ``None``). ``values`` is
     ``input_ids`` when every span token trains, or labels already masked when those must stay masked; ``restore_end``
@@ -351,7 +356,7 @@ def build_span_labels(values, input_ids, spans: tuple[list[int], list[int]] | No
         labels = [LABEL_IGNORE_INDEX] * len(values)
     for start, end in zip(*(spans or ((), ())), strict=True):
         labels[start : end + 1] = values[start : end + 1]
-        if restore_end and start <= end < len(input_ids):
+        if restore_end and start <= end < len(input_ids) and not _is_ignored(values[end]):
             labels[end] = input_ids[end]
     return labels
 
