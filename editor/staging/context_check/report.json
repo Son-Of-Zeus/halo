@@ -1,0 +1,423 @@
+{
+ "part_a_synthetic": {
+  "cartpole": {
+   "largest_tool_outputs_tokens": [
+    [
+     1411,
+     "run_target"
+    ],
+    [
+     628,
+     "weight_stats"
+    ],
+    [
+     628,
+     "weight_stats"
+    ],
+    [
+     500,
+     "read_weights"
+    ],
+    [
+     314,
+     "describe_network"
+    ]
+   ],
+   "scenarios": [
+    {
+     "assistant_text_tokens_per_turn": 0,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 20,
+      "max_prompt_tokens": 35615,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": false,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 27996,
+      "model_turns": 30,
+      "outputs_replaced": 9,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 300,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 15,
+      "max_prompt_tokens": 43996,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": false,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 27977,
+      "model_turns": 30,
+      "outputs_replaced": 21,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 1000,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 10,
+      "max_prompt_tokens": 62440,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": true,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 28892,
+      "model_turns": 24,
+      "outputs_replaced": 32,
+      "stop_reason": "context_overflow",
+      "tool_calls_used": 34,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 2000,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 8,
+      "max_prompt_tokens": 89236,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": true,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 28091,
+      "model_turns": 12,
+      "outputs_replaced": 20,
+      "stop_reason": "context_overflow",
+      "tool_calls_used": 22,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 4000,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 5,
+      "max_prompt_tokens": 142828,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": true,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 31280,
+      "model_turns": 7,
+      "outputs_replaced": 12,
+      "stop_reason": "context_overflow",
+      "tool_calls_used": 14,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 8192,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 3,
+      "max_prompt_tokens": 255232,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": true,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 34443,
+      "model_turns": 4,
+      "outputs_replaced": 6,
+      "stop_reason": "context_overflow",
+      "tool_calls_used": 8,
+      "truncation_triggered": true,
+      "would_overflow_32768": true
+     }
+    }
+   ],
+   "task": "cartpole-rule-a-x"
+  },
+  "cnn": {
+   "largest_tool_outputs_tokens": [
+    [
+     1341,
+     "read_weights"
+    ],
+    [
+     1283,
+     "read_weights"
+    ],
+    [
+     1267,
+     "read_weights"
+    ],
+    [
+     1208,
+     "read_weights"
+    ],
+    [
+     927,
+     "run_target"
+    ]
+   ],
+   "scenarios": [
+    {
+     "assistant_text_tokens_per_turn": 0,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 10,
+      "max_prompt_tokens": 54844,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": false,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 27974,
+      "model_turns": 30,
+      "outputs_replaced": 22,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 300,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 9,
+      "max_prompt_tokens": 63225,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": false,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 27990,
+      "model_turns": 30,
+      "outputs_replaced": 28,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 1000,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 8,
+      "max_prompt_tokens": 81669,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": true,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 28896,
+      "model_turns": 23,
+      "outputs_replaced": 31,
+      "stop_reason": "context_overflow",
+      "tool_calls_used": 33,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 2000,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 6,
+      "max_prompt_tokens": 108465,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": true,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 28993,
+      "model_turns": 12,
+      "outputs_replaced": 20,
+      "stop_reason": "context_overflow",
+      "tool_calls_used": 22,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 4000,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 5,
+      "max_prompt_tokens": 162057,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": true,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 28040,
+      "model_turns": 6,
+      "outputs_replaced": 10,
+      "stop_reason": "context_overflow",
+      "tool_calls_used": 12,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    },
+    {
+     "assistant_text_tokens_per_turn": 8192,
+     "rule_off": {
+      "context_overflow": false,
+      "first_turn_over_threshold": 3,
+      "max_prompt_tokens": 274461,
+      "model_turns": 30,
+      "outputs_replaced": 0,
+      "stop_reason": "env_budget",
+      "tool_calls_used": 40,
+      "truncation_triggered": false,
+      "would_overflow_32768": true
+     },
+     "rule_on": {
+      "context_overflow": true,
+      "first_turn_over_threshold": null,
+      "max_prompt_tokens": 28268,
+      "model_turns": 3,
+      "outputs_replaced": 4,
+      "stop_reason": "context_overflow",
+      "tool_calls_used": 6,
+      "truncation_triggered": true,
+      "would_overflow_32768": false
+     }
+    }
+   ],
+   "task": "cnn-repair-negate-conv3"
+  }
+ },
+ "part_b_real_sft_rows": {
+  "all": {
+   "rows": 177,
+   "sent": {
+    "max_prompt_tokens": 28037,
+    "median": 5877,
+    "overflow_rows": 0,
+    "p95": 18364,
+    "rows_over_28000": 1,
+    "rows_over_32768": 0,
+    "truncation_trigger_rate": 0.005649717514124294
+   },
+   "trained": {
+    "max_prompt_tokens": 32777,
+    "median": 7126,
+    "overflow_rows": 0,
+    "p95": 22223,
+    "rows_over_28000": 3,
+    "rows_over_32768": 1,
+    "truncation_trigger_rate": 0.01694915254237288
+   }
+  },
+  "scripted": {
+   "rows": 59,
+   "sent": {
+    "max_prompt_tokens": 13739,
+    "median": 4209,
+    "overflow_rows": 0,
+    "p95": 10774,
+    "rows_over_28000": 0,
+    "rows_over_32768": 0,
+    "truncation_trigger_rate": 0.0
+   },
+   "trained": {
+    "max_prompt_tokens": 14511,
+    "median": 4333,
+    "overflow_rows": 0,
+    "p95": 11303,
+    "rows_over_28000": 0,
+    "rows_over_32768": 0,
+    "truncation_trigger_rate": 0.0
+   }
+  },
+  "teacher": {
+   "rows": 118,
+   "sent": {
+    "max_prompt_tokens": 28037,
+    "median": 8170,
+    "overflow_rows": 0,
+    "p95": 21798,
+    "rows_over_28000": 1,
+    "rows_over_32768": 0,
+    "truncation_trigger_rate": 0.00847457627118644
+   },
+   "trained": {
+    "max_prompt_tokens": 32777,
+    "median": 9331,
+    "overflow_rows": 0,
+    "p95": 24931,
+    "rows_over_28000": 3,
+    "rows_over_32768": 1,
+    "truncation_trigger_rate": 0.025423728813559324
+   }
+  }
+ }
+}

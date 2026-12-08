@@ -406,3 +406,20 @@ Dates: Dec 7-8 confirm + build pilot; Dec 9 pilot; Dec 10 data + SFT; Dec 11 RL;
 - TEST (60 tasks): base Orchestrator 0.14 +- 0.02 (3 seeds; 37/180 episodes were client timeouts under 48-way load); Large 4 0.66; probe-fit 64 / 256 / 2,000: 0.47 / 0.63 / 0.70; scripted 0.99.
 - Private HF datasets: Son-Of-Zeus/halo-weditor-sft, halo-weditor-eval, halo-weditor-eval-results.
 - Mistral spend: about $30 of $100.
+
+## 19. Output limit 8,192 and the 28k prompt rule (Dec 8; code in editor/weditor/context.py)
+
+What changed:
+- One output limit, `STUDENT_MAX_OUTPUT_TOKENS = 8192` (`models.py`). The student, the teacher and the training filter (`filters.py`) all use it. Before, the student had 4,096 and the filter dropped any turn over 4,096.
+- `run_episode` (teacher run, base eval, final eval: one code path) counts the full prompt before every model call, with Orchestrator's tokenizer and chat template (system prompt and the 11 tool definitions included, whichever model runs). Hard limit 40,960 - 8,192 = 32,768; threshold 28,000. Over 28,000, the oldest tool outputs are replaced one at a time with `[older output removed; run the tool again if you need it]` until under 28,000. The 2 newest tool outputs are never cut, and an output shorter than the placeholder is skipped. If it is still over, the episode stops with `stop_reason = context_overflow` before the request is sent. The network is then graded as it stands, exactly like an episode that used all 40 calls (the same `grade()` call; never 0, never skipped).
+- A trace records `context_events` (which output, at which turn, tokens before and after), `max_prompt_tokens`, a `prompt_tokens` value per turn, and the flag `context_truncated`. `weditor.eval` summaries now also count `stop_reasons`, `context_truncated` and `context_overflow`; means are unchanged.
+- Old teacher traces (made without the rule) are not cut. `python -m weditor.filter_traces --in X --out Y` drops every row over 28,000 tokens at any turn (measured as the row is trained, with earlier reasoning in the prompt), on top of the old filter, and prints the drops per task type. `scripts/finalize_scale.py` applies the same rule.
+- A new row from a run where live truncation happened is dropped by `keep_trace` (`context_truncated_in_episode`): early turns saw the full output that the stored row no longer shows.
+
+Numbers (`scripts/context_check.py`, report in `staging/context_check/report.json`; CPU only, real tokenizer, stand-in nets of the real shapes):
+- Real SFT rows (177: 118 teacher, 59 scripted), prompt before the last assistant turn. As trained (reasoning included): median 7,126, p95 22,223, max 32,777; 3 rows over 28,000 (all teacher), 1 over 32,768. As sent to the model (no earlier reasoning): median 5,877, max 28,037; 1 row over 28,000. The rule would trigger on 3 of 177 rows as trained (1 of 177 as sent) and on no scripted row.
+- Worst case, 40 tool calls (30 model turns max, so 10 turns with 2 calls), always the largest real tool outputs (1.3k to 1.4k tokens): without the rule the prompt reaches 35.6k (CartPole) and 54.8k (CNN) even with no assistant text. With the rule it stays under 28,000 and the episode ends normally at the call budget.
+- The rule only cuts tool outputs. If every assistant turn has 1,000 or more visible tokens, the prompt is mostly assistant text: the episode stops as `context_overflow` after 23 to 24 calls (CNN, CartPole). At 300 tokens per turn the 40 calls fit. At 8,192 tokens per turn it stops at turn 6 to 8.
+- Not yet checked against a real vLLM server: compare `turns[i].usage.prompt_tokens` with `turns[i].prompt_tokens` in the first eval run.
+
+Local test note: the real nets (`editor/data/`) are not in the repo. The tests were run on stand-in nets (same shapes, CNN trained 1 epoch on MNIST). One test, `test_cartpole_reference_fixed_and_kept_on_generated_task`, needs the real CartPole policy and fails on the stand-in with and without these changes.
