@@ -42,8 +42,9 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
-SPLIT_FILES = {"test": "eval_test.jsonl", "hard": "eval_hard.jsonl", "transfer": "eval_transfer.jsonl"}
-ALL_SPLITS = ["test", "hard", "transfer"]
+SPLIT_FILES = {"test": "eval_test.jsonl", "hard": "eval_hard.jsonl", "transfer": "eval_transfer.jsonl",
+               "modelzoo": "eval_modelzoo.jsonl"}
+ALL_SPLITS = ["test", "hard", "transfer"]  # what `--splits all` means; "modelzoo" (real ModelZoo MNIST CNNs) is opt-in
 SOLVED_AT = 0.95
 NUDGE = "Call a tool, or call submit."
 TRUNC_NUDGE = "Your last reply was cut off at the output limit. Reply now with a short plan and one tool call."
@@ -157,6 +158,10 @@ def build_task(split: str, row: dict):
     from . import tasks as T
     from . import transfer_eval as TE
 
+    if row["split"] == "modelzoo":
+        from . import modelzoo_eval as MZ
+
+        return MZ.make_modelzoo_task(row["family"], row["seed"])
     if row["split"] == "transfer":
         return TE.make_transfer_task(row["family"], row["seed"])
     return T.make_task(row["family"], row["seed"], row["split"])
@@ -304,7 +309,9 @@ def run_episode(job: dict) -> dict:
 def load_rows(split: str, limit: int | None) -> list[dict]:
     path = DATA / SPLIT_FILES[split]
     if not path.exists():
-        raise SystemExit(f"missing {path}: build it with  python -m editor.wsp_py.build_dataset")
+        how = ("python -m editor.wsp_py.modelzoo_eval build" if split == "modelzoo"
+               else "python -m editor.wsp_py.build_dataset")
+        raise SystemExit(f"missing {path}: build it with  {how}")
     rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
     if limit:
         # round-robin across families so a small --limit still touches many families
@@ -435,7 +442,9 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base-url", default=os.environ.get("VLLM_BASE_URL", "http://localhost:8000/v1"))
     ap.add_argument("--model", default=DEFAULT_MODEL, help="served model name (e.g. a LoRA module name like ep2)")
-    ap.add_argument("--splits", default="all", help="comma list of test,hard,transfer or 'all'")
+    ap.add_argument("--splits", default="all",
+                    help="comma list of test,hard,transfer,modelzoo; 'all' = test,hard,transfer (modelzoo is opt-in: "
+                         "--splits modelzoo or --splits all,modelzoo)")
     ap.add_argument("--output-dir", required=True)
     ap.add_argument("--mode", choices=["noreason", "reason"], default="noreason",
                     help="chat_template_kwargs.enable_thinking = (mode == reason)")
@@ -465,10 +474,14 @@ def parse_args(argv=None):
 
 def main(argv=None) -> dict:
     args = parse_args(argv)
-    splits = ALL_SPLITS if args.splits == "all" else [s.strip() for s in args.splits.split(",") if s.strip()]
+    splits: list[str] = []
+    for tok in (t.strip() for t in args.splits.split(",") if t.strip()):
+        for sp in (ALL_SPLITS if tok == "all" else [tok]):
+            if sp not in splits:
+                splits.append(sp)
     bad = [s for s in splits if s not in SPLIT_FILES]
     if bad:
-        raise SystemExit(f"unknown split(s) {bad}; choose from {ALL_SPLITS} or 'all'")
+        raise SystemExit(f"unknown split(s) {bad}; choose from {list(SPLIT_FILES)} or 'all'")
     seeds = [int(x) for x in args.seeds.split(",") if x.strip() != ""]
     if not seeds:
         raise SystemExit("--seeds is empty")

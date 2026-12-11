@@ -27,7 +27,7 @@ def table(runs: list[tuple[str, dict]]) -> str:
         return f"{a['mean_reward']:.3f} ({a['solved_rate']:.2f})" if a and a.get("n") else "-"
 
     lines.append(f"{'overall mean (solved)':24s} " + " ".join(f"{cell(s, s['overall']):>{w}s}" for _, s in runs))
-    for sp in ("test", "hard", "transfer"):
+    for sp in ("test", "hard", "transfer", "modelzoo"):
         if any(sp in s["per_split"] for _, s in runs):
             lines.append(f"{'split ' + sp:24s} " + " ".join(f"{cell(s, s['per_split'].get(sp)):>{w}s}" for _, s in runs))
     fams = sorted({f for _, s in runs for sp in s["per_family"].values() for f in sp})

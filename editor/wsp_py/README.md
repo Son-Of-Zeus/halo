@@ -18,9 +18,11 @@ Nothing here is committed; it is all untracked for your review. `editor/weditor/
                    ~15% error-recovery traces; emits SFT traces.
 - `build_dataset.py` — builds + replay-verifies train/eval/transfer sets (`--help` for knobs).
 - `transfer_eval.py` — real CNN (Conv2d+BatchNorm+MaxPool) on real digits; OOD transfer eval.
+- `modelzoo_eval.py` — third-party transfer split: real pretrained ModelZoo MNIST CNNs (see "ModelZoo split" below).
+- `assets/`      — the 20 ModelZoo checkpoints (~220 KB `.npz` + manifest, CC-BY 4.0) so a fresh clone needs no big download.
 - `eval_runner.py` — stdlib-HTTP evaluator for any OpenAI-compatible vLLM endpoint (Step 2 / Step 3).
 - `compare_summaries.py` — before/after table from `summary.json` files.
-- `jobs/`        — `sft_orchestrator_wsp_py.yaml` (LoRA SFT config) + GPU helper scripts (not run by the agent).
+- `jobs/`        — `sft_orchestrator_wsp_py.yaml` (LoRA SFT config) + GPU helper scripts (not run by the agent), incl. `run_modelzoo_eval.sh`.
 - `check_overlap.py` — proves 0 shared seeds / weight-hashes / prompts across splits.
 - `tests/`       — pytest suite (families, sandbox, schema, overlap, transfer).
 - `data/`        — generated JSONL + `manifest.json` (stats). Rebuildable; large.
@@ -72,3 +74,35 @@ bash editor/wsp_py/jobs/run_step3_sft_and_eval.sh eval    # serve base + ep1 + e
 Add `--dry-run` as the 2nd argument to print commands only. Config: `jobs/sft_orchestrator_wsp_py.yaml` (r=64, alpha=128,
 lr 1e-4 cosine, warmup 0.1, 2 epochs, max_length 4096, no packing, grad-accum 16). ep1 = lowest `checkpoint-N`, ep2 = highest.
 Nothing here has been run on a GPU; SFT needs your explicit go-ahead.
+
+## ModelZoo split — third-party checkpoints (`--splits modelzoo`)
+`transfer` trains its own CNN on sklearn digits; **`modelzoo`** instead edits CNNs that someone else trained: the MNIST-seed zoo of the
+ModelZoo dataset (Schuerholt et al., NeurIPS 2022, CC-BY 4.0, Zenodo record 6632087, `mnist_seed.zip`). Each net is the zoo's CNN-s
+(2,464 params, 3 conv + 2 fc, tanh; layer indices `net.0/3/6/9/11` are the zoo's own `module_list.N`). 20 held-out nets (the same 20
+`weditor` kept out of training; clean MNIST test accuracy 0.89-0.93). **7 families** (same as `transfer`): `repair_unit` (fc2),
+`repair_noisy_layer` (fc1), `prune_sparsity` (40/50/60% over all 5 weight tensors), `suppress_class`, `remap_class`,
+`diagnose_corruption` (5 layers x negated/scaled/zeroed/noisy), `find_dead_neurons` (conv1 or conv2). Default 8 tasks per family = 56 tasks
+(x3 eval seeds = 168 episodes per model/mode), task seeds `50000+1000*family+i` (disjoint from every other split).
+
+Same interface as `transfer_eval`: `Task` -> `Episode` -> `run_python`/`submit`, the same `SYSTEM` prompt, a 256-image `probe_x/probe_y`
+(drawn per task from a 2,000-image pool of the MNIST *test* set) and a separate 2,000-image hidden split used only by the grader (never in
+the sandbox). Repair / remap / prune are scored relative to what a probe-only reference fit reaches (so "solved" = as good as a sane
+probe-only fix, not "as good as the original net"); suppress = kept accuracy on the other digits; diagnose / dead = exact answer.
+A deterministic oracle solves every task through the sandbox from inspection only (it never reads ground truth).
+
+Where the checkpoints come from (first hit wins, each verified against the zoo's recorded accuracy): `assets/modelzoo_mnist_pool.npz`
+(tracked) -> `data/cache/modelzoo/` -> a local `mnist_seed.zip` (`editor/data/raw/` or the cache dir) -> Zenodo via HTTP range
+requests (only the 20 needed members, ~1 MB, not the 649 MB zip). MNIST test images come from `editor/data/vision_datasets`, the cache, or
+a public mirror (md5-checked). Needs only `torch` + `numpy` (no torchvision / safetensors / sklearn).
+```
+PY=/workspace/wsp_py_env/.venv/bin/python
+$PY -m editor.wsp_py.modelzoo_eval fetch --source zenodo    # prove the download path works (writes data/cache/)
+$PY -m editor.wsp_py.modelzoo_eval build                    # data/eval_modelzoo.jsonl (+ manifest) after verifying no-op / oracle / grade time
+$PY -m editor.wsp_py.modelzoo_eval verify                   # just the checks
+bash editor/wsp_py/jobs/run_modelzoo_eval.sh --dry-run      # GPU box: base + ep1 + ep2 on --splits modelzoo (MODES="reason" by default)
+```
+`run_modelzoo_eval.sh` uses local `checkpoints/sft-orchestrator-8b-wsp-py/checkpoint-*` if present, else downloads `ep1/` and `ep2/` from
+`Son-Of-Zeus/nemotron-orchestrator-8b-wsp-py-sft` (private: needs your own `hf auth login` / `HF_TOKEN`), builds `eval_modelzoo.jsonl` if
+missing, serves base+LoRAs in vLLM, runs `eval_runner --splits modelzoo --resume`, then prints `compare_summaries`.
+`--splits all` still means `test,hard,transfer`; use `--splits modelzoo` or `--splits all,modelzoo`. `--resume` works per split, so a
+`modelzoo` run re-runs nothing that is already in the output folder.
