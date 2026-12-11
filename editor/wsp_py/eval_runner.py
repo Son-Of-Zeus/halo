@@ -535,7 +535,7 @@ def main(argv=None) -> dict:
                     j = futs[fut]
                     try:
                         res = fut.result()
-                    except Exception as exc:  # noqa: BLE001 - a dead worker must not lose the run
+                    except (Exception, SystemExit) as exc:  # noqa: BLE001 - a dead/exiting worker must not kill the run
                         res = {"split": j["split"], "family": j["row"]["family"], "task_id": j["row"]["task_id"],
                                "task_seed": j["row"]["seed"], "eval_seed": j["eval_seed"], "model": args.model,
                                "mode": args.mode, "reward": 0.0, "solved": False, "submitted": False,

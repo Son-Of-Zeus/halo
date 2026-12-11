@@ -61,7 +61,7 @@ class Sandbox:
                 exec(code, self.ns)  # noqa: S102 - sandboxed scripted traces
         except _Timeout:
             err.write(f"\nTimeoutError: code exceeded {self.timeout_s}s limit")
-        except Exception:  # noqa: BLE001 - surface any error as stderr text
+        except (Exception, SystemExit):  # noqa: BLE001 - surface any error (incl. sys.exit) as stderr text
             err.write(traceback.format_exc())
         finally:
             if use_alarm:

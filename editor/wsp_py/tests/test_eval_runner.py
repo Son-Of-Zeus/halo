@@ -404,3 +404,11 @@ def test_compare_summaries_table(mock, tmp_path):
     table = C.table([C.load(str(tmp_path / "a")), C.load(str(tmp_path / "b"))])
     assert "overall mean (solved)" in table and "split test" in table and "diagnose_corruption" in table
     assert "identical task networks across runs: True" in table
+
+
+def test_sandbox_catches_system_exit():
+    from editor.wsp_py.sandbox import Sandbox
+    sb = Sandbox({})
+    out = sb.run("import sys; sys.exit(0)")
+    assert "[stderr]" in out
+    assert "SystemExit" in out
