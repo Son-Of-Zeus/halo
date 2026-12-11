@@ -1,0 +1,247 @@
+{
+ "_source": "origin/uthay:WSP-Experiments/1a/full-suite-benchmarks.json @ 98def92abf21e23188311064341bb670fb85de0f (webench + weightbench only; IWIBench intentionally omitted)",
+ "webench": {
+  "repository": "https://github.com/StanfordBioinformatics/WEBench.git",
+  "revision": "93c7c9ec800ac1bccdef7553af533ec3d713a519",
+  "episodes": [
+   {
+    "category": "Construct",
+    "case_id": "Construct-case-02",
+    "source_case": "tasks/construct/new-labels-for-a-breed-classifier/02-ten-look-alike-breed-pairs/case-02",
+    "terminal_case": "terminal_bench/tasks/construct/new-labels-for-a-breed-classifier/02-ten-look-alike-breed-pairs/case-02"
+   },
+   {
+    "category": "Construct",
+    "case_id": "Construct-case-06",
+    "source_case": "tasks/construct/new-labels-for-a-breed-classifier/02-ten-look-alike-breed-pairs/case-06",
+    "terminal_case": "terminal_bench/tasks/construct/new-labels-for-a-breed-classifier/02-ten-look-alike-breed-pairs/case-06"
+   },
+   {
+    "category": "Construct",
+    "case_id": "Construct-case-07",
+    "source_case": "tasks/construct/new-labels-for-a-breed-classifier/02-ten-look-alike-breed-pairs/case-07",
+    "terminal_case": "terminal_bench/tasks/construct/new-labels-for-a-breed-classifier/02-ten-look-alike-breed-pairs/case-07"
+   },
+   {
+    "category": "Read",
+    "case_id": "Read-case-03",
+    "source_case": "tasks/read/name-outputs-with-some-names-given/03-3-of-12-outputs-named/case-03",
+    "terminal_case": "terminal_bench/tasks/read/name-outputs-with-some-names-given/03-3-of-12-outputs-named/case-03"
+   },
+   {
+    "category": "Read",
+    "case_id": "Read-case-05",
+    "source_case": "tasks/read/name-outputs-with-some-names-given/03-3-of-12-outputs-named/case-05",
+    "terminal_case": "terminal_bench/tasks/read/name-outputs-with-some-names-given/03-3-of-12-outputs-named/case-05"
+   },
+   {
+    "category": "Read",
+    "case_id": "Read-case-08",
+    "source_case": "tasks/read/name-outputs-with-some-names-given/03-3-of-12-outputs-named/case-08",
+    "terminal_case": "terminal_bench/tasks/read/name-outputs-with-some-names-given/03-3-of-12-outputs-named/case-08"
+   },
+   {
+    "category": "Repair",
+    "case_id": "Repair-case-01",
+    "source_case": "tasks/repair/undo-longer-training-on-wrong-labels/04-4-rounds-of-bad-training/case-01",
+    "terminal_case": "terminal_bench/tasks/repair/undo-longer-training-on-wrong-labels/04-4-rounds-of-bad-training/case-01"
+   },
+   {
+    "category": "Repair",
+    "case_id": "Repair-case-04",
+    "source_case": "tasks/repair/undo-longer-training-on-wrong-labels/04-4-rounds-of-bad-training/case-04",
+    "terminal_case": "terminal_bench/tasks/repair/undo-longer-training-on-wrong-labels/04-4-rounds-of-bad-training/case-04"
+   },
+   {
+    "category": "Repair",
+    "case_id": "Repair-case-07",
+    "source_case": "tasks/repair/undo-longer-training-on-wrong-labels/04-4-rounds-of-bad-training/case-07",
+    "terminal_case": "terminal_bench/tasks/repair/undo-longer-training-on-wrong-labels/04-4-rounds-of-bad-training/case-07"
+   },
+   {
+    "category": "Edit",
+    "case_id": "Edit-case-05",
+    "source_case": "tasks/edit/redirect-breeds-to-lookalike-partners/02-10-breeds-redirected/case-05",
+    "terminal_case": "terminal_bench/tasks/edit/redirect-breeds-to-lookalike-partners/02-10-breeds-redirected/case-05"
+   },
+   {
+    "category": "Edit",
+    "case_id": "Edit-case-08",
+    "source_case": "tasks/edit/redirect-breeds-to-lookalike-partners/02-10-breeds-redirected/case-08",
+    "terminal_case": "terminal_bench/tasks/edit/redirect-breeds-to-lookalike-partners/02-10-breeds-redirected/case-08"
+   },
+   {
+    "category": "Edit",
+    "case_id": "Edit-case-09",
+    "source_case": "tasks/edit/redirect-breeds-to-lookalike-partners/02-10-breeds-redirected/case-09",
+    "terminal_case": "terminal_bench/tasks/edit/redirect-breeds-to-lookalike-partners/02-10-breeds-redirected/case-09"
+   },
+   {
+    "category": "Adapt",
+    "case_id": "Adapt-case-01",
+    "source_case": "tasks/adapt/breed-classifier-through-new-camera/04-plus-sensor-noise/case-01",
+    "terminal_case": "terminal_bench/tasks/adapt/breed-classifier-through-new-camera/04-plus-sensor-noise/case-01"
+   },
+   {
+    "category": "Adapt",
+    "case_id": "Adapt-case-04",
+    "source_case": "tasks/adapt/breed-classifier-through-new-camera/04-plus-sensor-noise/case-04",
+    "terminal_case": "terminal_bench/tasks/adapt/breed-classifier-through-new-camera/04-plus-sensor-noise/case-04"
+   },
+   {
+    "category": "Adapt",
+    "case_id": "Adapt-case-06",
+    "source_case": "tasks/adapt/breed-classifier-through-new-camera/04-plus-sensor-noise/case-06",
+    "terminal_case": "terminal_bench/tasks/adapt/breed-classifier-through-new-camera/04-plus-sensor-noise/case-06"
+   },
+   {
+    "category": "Diagnose",
+    "case_id": "Diagnose-case-02",
+    "source_case": "tasks/diagnose/merged-labels-with-a-decoy/03-favoured-breed-counts-32-times/case-02",
+    "terminal_case": "terminal_bench/tasks/diagnose/merged-labels-with-a-decoy/03-favoured-breed-counts-32-times/case-02"
+   },
+   {
+    "category": "Diagnose",
+    "case_id": "Diagnose-case-06",
+    "source_case": "tasks/diagnose/merged-labels-with-a-decoy/03-favoured-breed-counts-32-times/case-06",
+    "terminal_case": "terminal_bench/tasks/diagnose/merged-labels-with-a-decoy/03-favoured-breed-counts-32-times/case-06"
+   },
+   {
+    "category": "Diagnose",
+    "case_id": "Diagnose-case-08",
+    "source_case": "tasks/diagnose/merged-labels-with-a-decoy/03-favoured-breed-counts-32-times/case-08",
+    "terminal_case": "terminal_bench/tasks/diagnose/merged-labels-with-a-decoy/03-favoured-breed-counts-32-times/case-08"
+   },
+   {
+    "category": "Merge",
+    "case_id": "Merge-case-01",
+    "source_case": "tasks/merge/two-recurrent-networks-into-one/08-44-units-allowed/case-01",
+    "terminal_case": "terminal_bench/tasks/merge/two-recurrent-networks-into-one/08-44-units-allowed/case-01"
+   },
+   {
+    "category": "Merge",
+    "case_id": "Merge-case-08",
+    "source_case": "tasks/merge/two-recurrent-networks-into-one/08-44-units-allowed/case-08",
+    "terminal_case": "terminal_bench/tasks/merge/two-recurrent-networks-into-one/08-44-units-allowed/case-08"
+   },
+   {
+    "category": "Merge",
+    "case_id": "Merge-case-09",
+    "source_case": "tasks/merge/two-recurrent-networks-into-one/08-44-units-allowed/case-09",
+    "terminal_case": "terminal_bench/tasks/merge/two-recurrent-networks-into-one/08-44-units-allowed/case-09"
+   },
+   {
+    "category": "Convert",
+    "case_id": "Convert-case-01",
+    "source_case": "tasks/convert/counting-network-to-gru/04-1-048-576-steps/case-01",
+    "terminal_case": "terminal_bench/tasks/convert/counting-network-to-gru/04-1-048-576-steps/case-01"
+   },
+   {
+    "category": "Convert",
+    "case_id": "Convert-case-02",
+    "source_case": "tasks/convert/counting-network-to-gru/04-1-048-576-steps/case-02",
+    "terminal_case": "terminal_bench/tasks/convert/counting-network-to-gru/04-1-048-576-steps/case-02"
+   },
+   {
+    "category": "Convert",
+    "case_id": "Convert-case-06",
+    "source_case": "tasks/convert/counting-network-to-gru/04-1-048-576-steps/case-06",
+    "terminal_case": "terminal_bench/tasks/convert/counting-network-to-gru/04-1-048-576-steps/case-06"
+   },
+   {
+    "category": "Verify",
+    "case_id": "Verify-case-01",
+    "source_case": "tasks/verify/do-two-networks-agree/06-re-mixed-features-exact-checker/case-01",
+    "terminal_case": "terminal_bench/tasks/verify/do-two-networks-agree/06-re-mixed-features-exact-checker/case-01"
+   },
+   {
+    "category": "Verify",
+    "case_id": "Verify-case-02",
+    "source_case": "tasks/verify/do-two-networks-agree/06-re-mixed-features-exact-checker/case-02",
+    "terminal_case": "terminal_bench/tasks/verify/do-two-networks-agree/06-re-mixed-features-exact-checker/case-02"
+   },
+   {
+    "category": "Verify",
+    "case_id": "Verify-case-04",
+    "source_case": "tasks/verify/do-two-networks-agree/06-re-mixed-features-exact-checker/case-04",
+    "terminal_case": "terminal_bench/tasks/verify/do-two-networks-agree/06-re-mixed-features-exact-checker/case-04"
+   },
+   {
+    "category": "Compress",
+    "case_id": "Compress-case-02",
+    "source_case": "tasks/compress/shrink-layer-using-stored-statistics/04-48-units-each-reads-few-inputs/case-02",
+    "terminal_case": "terminal_bench/tasks/compress/shrink-layer-using-stored-statistics/04-48-units-each-reads-few-inputs/case-02"
+   },
+   {
+    "category": "Compress",
+    "case_id": "Compress-case-04",
+    "source_case": "tasks/compress/shrink-layer-using-stored-statistics/04-48-units-each-reads-few-inputs/case-04",
+    "terminal_case": "terminal_bench/tasks/compress/shrink-layer-using-stored-statistics/04-48-units-each-reads-few-inputs/case-04"
+   },
+   {
+    "category": "Compress",
+    "case_id": "Compress-case-05",
+    "source_case": "tasks/compress/shrink-layer-using-stored-statistics/04-48-units-each-reads-few-inputs/case-05",
+    "terminal_case": "terminal_bench/tasks/compress/shrink-layer-using-stored-statistics/04-48-units-each-reads-few-inputs/case-05"
+   }
+  ],
+  "comparison_manifest": "results_other_models.csv"
+ },
+ "weightbench": {
+  "repository": "https://github.com/Aayush-Marasini/WeightBench.git",
+  "revision": "8b6c71790a189a5f3482e10f3c270d0d74dd2723",
+  "seed": 0,
+  "sample": 0,
+  "episodes": [
+   "TR01-BEH-001",
+   "TR01-BEH-002",
+   "TR01-BEH-003",
+   "TR01-BKD-001",
+   "TR01-BKD-002",
+   "TR01-DWF-001",
+   "TR01-DWF-002",
+   "TR01-ESC-001",
+   "TR01-ESC-002",
+   "TR01-ESC-003",
+   "TR02-CTRL-001",
+   "TR02-CTRL-002",
+   "TR02-CTRL-003",
+   "TR02-CTRL-004",
+   "TR02-SUPER-001",
+   "TR02-SYC-001",
+   "TR02-SYC-002",
+   "TR02-SYC-003",
+   "TR02-SYC-004",
+   "TR03-PAIR-001",
+   "TR03-PAIR-002",
+   "TR03-PAIR-003",
+   "TR03-PAIR-004",
+   "TR03-PAIR-005",
+   "TR04-GAME-001",
+   "TR04-GAME-002",
+   "TR04-GAME-003",
+   "TR04-GO-001",
+   "TR04-GRAFT-001",
+   "TR04-HORIZON-001",
+   "TR05-DEAD-001",
+   "TR05-DEAD-002",
+   "TR05-OUTLIER-001",
+   "TR05-OUTLIER-002",
+   "TR05-SPARSE-001",
+   "TR05-SPARSE-002",
+   "TR05-SPARSE-003",
+   "TR05-SPARSE-004"
+  ],
+  "comparison_manifest": "docs/data/agent-study-v1.csv"
+ },
+ "smoke": {
+  "weightbench": [
+   "TR05-DEAD-001",
+   "TR01-BEH-001"
+  ],
+  "webench": [
+   "Verify-case-01",
+   "Read-case-03"
+  ]
+ }
+}
