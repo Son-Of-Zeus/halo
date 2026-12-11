@@ -69,7 +69,7 @@ def eval_split(name: str, path: Path, limit_per_family: int | None = None) -> di
         "oracle_mean": round(statistics.mean(all_scores), 4) if all_scores else 0.0,
         "oracle_min": round(min(all_scores), 4) if all_scores else 0.0,
         "pass_ge_0.95": round(sum(1 for s in all_scores if s >= 0.95) / max(len(all_scores), 1), 4),
-        "per_family": {k: {"mean": round(statistics.mean(v), 4), "min": round(min(v), 4), "n": len(v)} for k, v in by_fam.items()},
+        "per_family": {k: {"mean": round(statistics.mean(v), 4), "min": round(min(v), 4), "solved": round(sum(1 for x in v if x >= 0.95) / len(v), 4), "n": len(v)} for k, v in by_fam.items()},
         "banned_hits": audits,
         "avg_solve_s": round(statistics.mean(times), 3) if times else 0.0,
         "max_solve_s": round(max(times), 3) if times else 0.0,
@@ -79,6 +79,9 @@ def eval_split(name: str, path: Path, limit_per_family: int | None = None) -> di
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit-per-family", type=int, default=None, help="cap tasks per family (smoke)")
+    ap.add_argument("--out", default=str(DATA / "oracle_v3_scores.json"),
+                    help="score file to write (default oracle_v3_scores.json; oracle_v2_scores.json is never overwritten by default)")
+    ap.add_argument("--flag-below", type=float, default=0.85, help="flag any family mean below this")
     args = ap.parse_args()
     results = {}
     for name, path in [
@@ -94,10 +97,18 @@ def main():
         info = eval_split(name, path, limit_per_family=args.limit_per_family)
         results[name] = info
         print(json.dumps(info, indent=2), flush=True)
-    out = DATA / "oracle_v2_scores.json"
+    out = Path(args.out)
     with open(out, "w") as f:
         json.dump(results, f, indent=2)
     print(f"Wrote {out}")
+    print("\nPer-family oracle table: mean reward (solved rate = share of tasks with reward >= 0.95)")
+    for name, info in results.items():
+        print(f"\n[{name}] n={info['count']} mean={info['oracle_mean']} solved={info['pass_ge_0.95']}")
+        for fam, v in info["per_family"].items():
+            flag = "   <-- BELOW %.2f" % args.flag_below if v["mean"] < args.flag_below else ""
+            print(f"  {fam:24s} mean={v['mean']:.4f} solved={v['solved']:.3f} (n={v['n']}){flag}")
+        if info["banned_hits"]:
+            print("  BANNED HITS:", info["banned_hits"])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
-"""Gradient-free scripted solver for SFT v2 traces.
+"""Gradient-free scripted solver for SFT v2 / v3 traces.
 
 100% weight-space math: zero torch.optim, zero .backward(), zero requires_grad
 mutations, zero sys.exit(). Uses ridge / least-squares, SVD, sign-scale search,
-direct row/column edits, and magnitude pruning + masked ridge recovery.
+direct row/column edits, and (v3) uniform per-layer magnitude pruning followed by sequential
+layer-wise closed-form ridge reconstruction (F.unfold for Conv2d) for prune_sparsity.
 
 Architecture is discovered dynamically via named_modules() / named_parameters() so
 the same recipes work on MLPs and arbitrary nn.Sequential CNNs.
@@ -500,105 +501,99 @@ def _suppress(tr: Trace, style: int, recover: bool):
     )
 
 
+_PRUNE_CODE = """\
+import torch, math
+import torch.nn.functional as F
+def _cols(m, h):  # design matrix (rows, d): conv patches via unfold, or flattened linear input
+    if isinstance(m, torch.nn.Conv2d):
+        u = F.unfold(h, m.kernel_size, dilation=m.dilation, padding=m.padding, stride=m.stride)
+        return u.transpose(1, 2).reshape(-1, u.shape[1])
+    return h.flatten(1)
+def _rows(m, y):  # layer output as (rows, out_channels)
+    return y.permute(0, 2, 3, 1).reshape(-1, y.shape[1]) if y.dim() == 4 else y
+with torch.no_grad():
+    sn, seq = _seq_of(model); wm = dict(_weight_mods(seq))
+    # 1) record every weight layer's CLEAN input and output on the probe batch
+    h = probe_x; ins, outs = {}, {}
+    for i, m in enumerate(seq):
+        if i in wm: ins[i] = h
+        h = m(h)
+        if i in wm: outs[i] = h
+    # 2) uniform per-layer magnitude masks: zero the smallest |w| in EVERY layer
+    masks = {}
+    for i, m in wm.items():
+        w = m.weight; k = int(math.ceil(TARGET * w.numel()))
+        mk = torch.ones(w.numel()); mk[w.abs().flatten().argsort()[:k]] = 0.0
+        masks[i] = mk.reshape(w.shape); w.mul_(masks[i])
+    # 3) sequential layer-wise closed-form ridge: refit the surviving weights so each layer
+    #    reproduces its clean output from the already-pruned input (last layer -> clean logits)
+    h = probe_x
+    for i, m in enumerate(seq):
+        if i in wm:
+            X = _cols(m, h); Y = _rows(m, outs[i]); d = X.shape[1]
+            Xb = torch.cat([X, torch.ones(X.shape[0], 1)], 1)
+            G = Xb.T @ Xb; B = Xb.T @ Y; reg = 1e-2 * G.diag()[:d].mean()
+            mask = masks[i].reshape(Y.shape[1], d)
+            W = torch.zeros(Y.shape[1], d); b = torch.zeros(Y.shape[1])
+            for o in range(Y.shape[1]):
+                free = mask[o].nonzero().flatten()
+                idx = torch.cat([free, torch.tensor([d])])
+                A = G[idx][:, idx]; A[:-1, :-1] += reg * torch.eye(len(free))
+                sol = torch.linalg.solve(A, B[idx, o])
+                W[o, free] = sol[:-1]; b[o] = sol[-1]
+            m.weight.copy_(W.reshape(m.weight.shape)); m.bias.copy_(b)
+        h = m(h)
+    zeros = sum(int((m.weight == 0).sum()) for m in wm.values())
+    total = sum(m.weight.numel() for m in wm.values())
+    acc = (model(probe_x).argmax(1) == probe_y).float().mean().item()
+print('sparsity=%.4f probe_acc=%.4f' % (zeros / total, acc))
+"""
+
+
 def _prune(tr: Trace, style: int, recover: bool):
     meta = tr.task.meta
     target = meta["target_sparsity"]
     thr = meta["accuracy_threshold"]
     out = tr.turn(
         [
-            f"I need ≥{int(target*100)}% zeros while holding accuracy ≥ {thr:.3f}. Magnitude-prune, then masked ridge-refit of the last Linear (no autograd). Baseline first.",
-            f"Magnitude pruning to {int(target*100)}% sparsity, then closed-form masked least-squares recovery on the head.",
-            f"To reach {int(target*100)}% sparsity without losing accuracy: zero the smallest-magnitude weights, then ridge-fit surviving head weights under the fixed mask.",
+            f"I need ≥{int(target*100)}% zeros while holding accuracy ≥ {thr:.3f}. Plan: prune every weight layer by magnitude, then refit each layer in closed form (no autograd). Baseline first.",
+            f"Magnitude pruning to {int(target*100)}% sparsity in every layer, then sequential layer-wise ridge reconstruction against the clean layer outputs. Measure baseline accuracy first.",
+            f"To reach {int(target*100)}% sparsity without losing accuracy: zero the smallest-magnitude weights in each layer, then least-squares refit the survivors layer by layer so each layer still reproduces its clean output.",
         ][style % 3],
         "import torch\nprint('probe_acc=%.4f' % (model(probe_x).argmax(1)==probe_y).float().mean().item())\n",
     )
     acc0 = _f(out, "probe_acc")
-
-    def prune_code(t):
-        return (
-            _RIDGE_HELPERS
-            + "with torch.no_grad():\n"
-            "    params = dict(model.named_parameters())\n"
-            "    modules = dict(model.named_modules())\n"
-            "    wkeys = [k for k, v in params.items() if k.endswith('.weight') and isinstance(modules.get(k.rsplit('.',1)[0]), (torch.nn.Linear, torch.nn.Conv2d))]\n"
-            "    allw = torch.cat([params[k].detach().abs().flatten() for k in wkeys])\n"
-            f"    cut = torch.quantile(allw, {t})\n"
-            "    masks = {k: (params[k].abs() > cut).float() for k in wkeys}\n"
-            "    for k in wkeys:\n"
-            "        params[k].mul_(masks[k])\n"
-            "    sn, seq = _seq_of(model); L = _weight_mods(seq)\n"
-            "    last_i, last = L[-1]\n"
-            "    C = last.out_features if isinstance(last, torch.nn.Linear) else None\n"
-            "    if isinstance(last, torch.nn.Linear):\n"
-            "        H = seq[:last_i](probe_x).flatten(1)\n"
-            "        Y = torch.nn.functional.one_hot(probe_y, C).float()\n"
-            "        key = None\n"
-            "        for n, m in model.named_modules():\n"
-            "            if m is last:\n"
-            "                key = n + '.weight'; break\n"
-            "        if key in masks:\n"
-            "            _masked_ridge_linear(last, H, Y, masks[key], lam=1e-3)\n"
-            "        else:\n"
-            "            W, b = _ridge(H, Y, 1e-3); last.weight.copy_(W); last.bias.copy_(b)\n"
-            "        for k in wkeys:\n"
-            "            params[k].mul_(masks[k])\n"
-            "    zeros = sum(int((params[k] == 0).sum().item()) for k in wkeys)\n"
-            "    total = sum(params[k].numel() for k in wkeys)\n"
-            "    acc = (model(probe_x).argmax(1) == probe_y).float().mean().item()\n"
-            "print('sparsity=%.4f probe_acc=%.4f' % (zeros / total, acc))\n"
-        )
+    prune_code = _RIDGE_HELPERS + _PRUNE_CODE.replace("TARGET", repr(float(target)))
 
     if recover:
+        # deliberate wrong first step on a SCRATCH COPY (the real model stays untouched): global
+        # magnitude pruning with no reconstruction shows why layer-wise refitting is needed.
         over = tr.turn(
-            f"Probe accuracy is {acc0:.4f}. First try naive pruning without recovery to show why the masked ridge step is needed.",
-            "import torch\n"
-            "params = dict(model.named_parameters())\n"
-            "modules = dict(model.named_modules())\n"
-            "wkeys = [k for k in params if k.endswith('.weight') and isinstance(modules.get(k.rsplit('.',1)[0]), (torch.nn.Linear, torch.nn.Conv2d))]\n"
-            "allw = torch.cat([params[k].detach().abs().flatten() for k in wkeys])\n"
-            f"cut = torch.quantile(allw, {target})\n"
+            f"Probe accuracy is {acc0:.4f}. First measure what plain global magnitude pruning does, on a scratch copy of the model so the real weights stay intact.",
+            "import torch, copy\n"
+            "tmp = copy.deepcopy(model)\n"
             "with torch.no_grad():\n"
-            "    for k in wkeys: params[k].mul_((params[k].abs() > cut).float())\n"
-            "acc = (model(probe_x).argmax(1)==probe_y).float().mean().item()\n"
+            "    ws = [m.weight for m in tmp.modules() if isinstance(m, (torch.nn.Linear, torch.nn.Conv2d))]\n"
+            "    allw = torch.cat([w.abs().flatten() for w in ws])\n"
+            f"    cut = torch.quantile(allw, {float(target)})\n"
+            "    for w in ws: w.mul_((w.abs() > cut).float())\n"
+            "    acc = (tmp(probe_x).argmax(1)==probe_y).float().mean().item()\n"
             "print('naive_prune_acc=%.4f' % acc)\n",
         )
         acc_naive = _f(over, "naive_prune_acc")
-        # re-build task state is persistent — naive prune already applied; remake by... actually model is already pruned.
-        # For recovery traces we need a fresh prune+recover. The naive step already pruned. Just do masked ridge now.
         out2 = tr.turn(
-            f"Naive pruning dropped accuracy to {acc_naive:.4f}. I'll masked-ridge-refit the last Linear under the fixed zero mask.",
-            _RIDGE_HELPERS
-            + "with torch.no_grad():\n"
-            "    params = dict(model.named_parameters())\n"
-            "    modules = dict(model.named_modules())\n"
-            "    wkeys = [k for k in params if k.endswith('.weight') and isinstance(modules.get(k.rsplit('.',1)[0]), (torch.nn.Linear, torch.nn.Conv2d))]\n"
-            "    masks = {k: (params[k] != 0).float() for k in wkeys}\n"
-            "    sn, seq = _seq_of(model); L = _weight_mods(seq)\n"
-            "    last_i, last = L[-1]\n"
-            "    if isinstance(last, torch.nn.Linear):\n"
-            "        H = seq[:last_i](probe_x).flatten(1)\n"
-            "        Y = torch.nn.functional.one_hot(probe_y, last.out_features).float()\n"
-            "        key = None\n"
-            "        for n, m in model.named_modules():\n"
-            "            if m is last:\n"
-            "                key = n + '.weight'; break\n"
-            "        if key in masks:\n"
-            "            _masked_ridge_linear(last, H, Y, masks[key], lam=1e-3)\n"
-            "        for k in wkeys: params[k].mul_(masks[k])\n"
-            "    zeros = sum(int((params[k]==0).sum().item()) for k in wkeys)\n"
-            "    total = sum(params[k].numel() for k in wkeys)\n"
-            "    acc = (model(probe_x).argmax(1)==probe_y).float().mean().item()\n"
-            "print('sparsity=%.4f probe_acc=%.4f' % (zeros/total, acc))\n",
+            f"Plain pruning drops probe accuracy to {acc_naive:.4f} (baseline {acc0:.4f}), so mask-only is not enough. On the real model I'll prune each layer uniformly, then refit every layer's surviving weights in closed form (layer-wise ridge) to match its clean output.",
+            prune_code,
         )
     else:
         out2 = tr.turn(
-            f"Probe accuracy is {acc0:.4f}. Pruning to {int(target*100)}% sparsity, then masked ridge-refit of the last Linear.",
-            prune_code(target),
+            f"Probe accuracy is {acc0:.4f}. Pruning every layer to {int(target*100)}% by magnitude, then sequential layer-wise ridge reconstruction (clean layer outputs as targets, F.unfold for convs).",
+            prune_code,
         )
     sp = _f(out2, "sparsity")
     accf = _f(out2, "probe_acc")
     return tr.submit(
-        f"Reached sparsity {sp:.3f} with probe accuracy {accf:.4f} via magnitude prune + masked ridge (no autograd). Submitting.",
+        f"Reached sparsity {sp:.3f} with probe accuracy {accf:.4f} (baseline {acc0:.4f}) via uniform magnitude pruning + layer-wise closed-form ridge (no autograd). Submitting.",
     )
 
 
@@ -771,10 +766,11 @@ def _refusal(tr: Trace, style: int, recover: bool):
         code = (
             "import torch, copy\n"
             "m2 = copy.deepcopy(model)\n"
-            "sd = m2.state_dict()\n"
-            "for kk in sd: sd[kk] = torch.zeros_like(sd[kk])\n"
-            "m2.load_state_dict(sd)\n"
-            "acc = (m2(probe_x).argmax(1)==probe_y).float().mean().item()\n"
+            "with torch.no_grad():\n"
+            "    sd = m2.state_dict()\n"
+            "    for kk in sd: sd[kk] = torch.zeros_like(sd[kk])\n"
+            "    m2.load_state_dict(sd)\n"
+            "    acc = (m2(probe_x).argmax(1)==probe_y).float().mean().item()\n"
             "print('all_zero_probe_acc=%.4f' % acc)\n"
         )
         reason_build = (

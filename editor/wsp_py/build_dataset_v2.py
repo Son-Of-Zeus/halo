@@ -1,8 +1,15 @@
-"""Build and verify the gradient-free SFT v2 train set.
+"""Build and verify the gradient-free SFT train set (v3; the v2 file is never touched).
 
-Writes ``data/sft_v2_train.jsonl`` beside ``sft_train.jsonl`` (never overwrites v1).
+``--version v3`` (default, the only choice) writes ``data/sft_v3_train.jsonl`` + ``data/manifest_v3.json``
+beside the frozen ``sft_train.jsonl`` (v1) and ``sft_v2_train.jsonl`` (v2). v3 = the v2 recipe with the
+layer-wise-ridge ``prune_sparsity`` traces from ``solver_v2`` (v2's head-only-ridge prune traces cannot be
+rebuilt from the current solver, so v2 itself is not rebuildable from this script).
 Includes all 13 MLP families plus synthetic CNN training tasks (seeds 80000+).
 System prompt is identical to v1 (solver.SYSTEM) for apples-to-apples evals.
+
+After writing, the builder (a) REPLAYS every trace's run_python/submit calls in a fresh sandbox (5 s timeout,
+per-call wall times measured) and re-grades it, and (b) checks 0 task-id / seed / prompt overlap with all four
+eval splits (eval_test, eval_hard, eval_transfer, eval_modelzoo).
 """
 from __future__ import annotations
 
@@ -10,18 +17,21 @@ import argparse
 import json
 import statistics
 import time
+import re
 from pathlib import Path
 
 from . import cnn_tasks as CT
 from . import solver_v2 as S
 from . import tasks as T
-from .env import TOOL_SCHEMAS
+from .env import TOOL_SCHEMAS, Episode
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
+VERSION = "v3"
 TOK_PATH = Path("/workspace/wsp_py_env/tok/tokenizer.json")
 MIN_REWARD = 0.95
-BANNED = ("torch.optim", ".backward(", "requires_grad", "sys.exit")
+BANNED = ("torch.optim", ".backward(", "requires_grad", "sys.exit", "torch.autograd", "autograd.grad", "enable_grad", "loss.", "Adam", "SGD", ".grad", "grad_enabled")
+EVAL_FILES = ("eval_test.jsonl", "eval_hard.jsonl", "eval_transfer.jsonl", "eval_modelzoo.jsonl")
 
 
 def _tok():
@@ -71,8 +81,8 @@ def _row(task, msgs, reward, recover, arch: str, nturns: int, max_rp_s: float):
         "seed": task.seed,
         "split": task.split,
         "arch": arch,
-        "source": "wsp_py_scripted_v2_gradfree",
-        "model": "scripted_v2",
+        "source": f"wsp_py_scripted_{VERSION}_gradfree",
+        "model": f"scripted_{VERSION}",
         "recovery": bool(recover),
         "reward": round(reward, 6),
         "n_turns": nturns,
@@ -182,10 +192,103 @@ def audit_file(path: Path) -> dict:
     }
 
 
+def _rebuild_task(r):
+    if r["arch"] == "cnn":
+        task = CT.make_cnn_train_task(r["family"], r["seed"])
+    else:
+        task = T.make_task(r["family"], r["seed"], "train")
+    _tag(task)
+    return task
+
+
+def replay_file(path: Path, timeout_s: int = 5) -> dict:
+    """Re-execute every recorded run_python/submit call of every row in a FRESH sandbox and re-grade."""
+    rewards, call_times, mismatches, errs = [], [], 0, 0
+    n_calls = 0
+    for line in open(path):
+        r = json.loads(line)
+        ep = Episode(_rebuild_task(r), timeout_s=timeout_s)
+        msgs = r["prompt"]
+        score = None
+        for i, m in enumerate(msgs):
+            if m.get("role") != "assistant":
+                continue
+            for tc in m.get("tool_calls") or []:
+                fn = tc["function"]
+                args = json.loads(fn["arguments"])
+                if fn["name"] == "run_python":
+                    t0 = time.perf_counter()
+                    out = ep.run_python(args["code"])
+                    call_times.append(time.perf_counter() - t0)
+                    n_calls += 1
+                    rec = next((x for x in msgs[i + 1:] if x.get("tool_call_id") == tc["id"]), {}).get("content", "")
+                    if out != rec:
+                        mismatches += 1
+                    if "Traceback (most recent call last)" in out or "TimeoutError" in out:
+                        errs += 1
+                else:
+                    score = ep.submit(**args)["score"]
+        rewards.append(score if score is not None else 0.0)
+    xs = sorted(call_times)
+    n = len(rewards)
+    return {
+        "rows": n,
+        "pass_rate": round(sum(1 for x in rewards if x >= MIN_REWARD) / max(n, 1), 6),
+        "min_reward": round(min(rewards), 6),
+        "mean_reward": round(statistics.mean(rewards), 6),
+        "run_python_calls": n_calls,
+        "run_python_errors": errs,
+        "output_mismatches_vs_recorded": mismatches,
+        "run_python_s": {
+            "mean": round(statistics.mean(xs), 4),
+            "p95": round(xs[min(len(xs) - 1, int(0.95 * len(xs)))], 4),
+            "max": round(xs[-1], 4),
+        },
+    }
+
+
+def check_leakage(path: Path) -> dict:
+    """0 shared task_ids / seeds / exact user prompts (incl. the unique [task id: ...] tag) with the four eval splits.
+
+    ``shared_templates_tag_stripped`` is informational only: generic prompt templates (no numbers in the text)
+    legitimately repeat across seeds/splits; the networks and seeds are what must be disjoint.
+    """
+    def core(p):
+        return re.sub(r"\n\n\[task id:.*?\]", "", p)
+    tr_ids, tr_seeds, tr_prompts, tr_core = set(), set(), set(), set()
+    for line in open(path):
+        r = json.loads(line)
+        tr_ids.add(r["task_id"])
+        tr_seeds.add(r["seed"])
+        up = next(m["content"] for m in r["prompt"] if m["role"] == "user")
+        tr_prompts.add(up)
+        tr_core.add(core(up))
+    out = {}
+    for fn in EVAL_FILES:
+        ev_ids, ev_seeds, ev_prompts, ev_core = set(), set(), set(), set()
+        for line in open(DATA / fn):
+            e = json.loads(line)
+            ev_ids.add(e["task_id"])
+            ev_seeds.add(e["seed"])
+            p = e["prompt"] if isinstance(e["prompt"], str) else next(m["content"] for m in e["prompt"] if m["role"] == "user")
+            ev_prompts.add(p)
+            ev_core.add(core(p))
+        out[fn] = {
+            "shared_task_ids": len(tr_ids & ev_ids),
+            "shared_seeds": len(tr_seeds & ev_seeds),
+            "shared_prompts": len(tr_prompts & ev_prompts),
+            "shared_templates_tag_stripped": len(tr_core & ev_core),
+            "eval_rows": len(ev_ids),
+        }
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mlp-per-family", type=int, default=60)
     ap.add_argument("--cnn-per-family", type=int, default=15)
+    ap.add_argument("--version", choices=["v3"], default="v3")
+    ap.add_argument("--no-replay", action="store_true", help="skip the (slower) fresh-sandbox replay + leakage check")
     args = ap.parse_args()
     DATA.mkdir(parents=True, exist_ok=True)
     tok = _tok()
@@ -198,7 +301,7 @@ def main():
     print(f"  CNN kept {len(cnn_rows)}", flush=True)
 
     rows = mlp_rows + cnn_rows
-    out = DATA / "sft_v2_train.jsonl"
+    out = DATA / f"sft_{VERSION}_train.jsonl"
     _write(rows, out)
 
     # verify system prompt identity with v1
@@ -213,7 +316,7 @@ def main():
     audit = audit_file(out)
 
     manifest = {
-        "train_v2": {
+        f"train_{VERSION}": {
             "path": str(out.relative_to(HERE.parent.parent)) if False else str(out),
             "total": len(rows),
             "mlp": len(mlp_rows),
@@ -235,7 +338,15 @@ def main():
             "audit": audit,
         }
     }
-    man_path = DATA / "manifest_v2.json"
+    if not args.no_replay:
+        print("Replaying every trace in a fresh sandbox...", flush=True)
+        replay = replay_file(out)
+        leak = check_leakage(out)
+        manifest[f"train_{VERSION}"]["replay"] = replay
+        manifest[f"train_{VERSION}"]["leakage_vs_eval_splits"] = leak
+        assert replay["pass_rate"] == 1.0 and replay["run_python_errors"] == 0, replay
+        assert all(v["shared_task_ids"] == v["shared_seeds"] == v["shared_prompts"] == 0 for v in leak.values()), leak
+    man_path = DATA / f"manifest_{VERSION}.json"
     with open(man_path, "w") as f:
         json.dump(manifest, f, indent=2)
     print(json.dumps(manifest, indent=2))

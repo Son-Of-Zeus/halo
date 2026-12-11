@@ -173,8 +173,8 @@ def _make_prune(seed: int) -> Task:
     prompt = (
         "This is a small convolutional network (nn.Sequential). Prune its conv/linear weight tensors "
         f"(net.0, net.3, net.7) to at least {int(target*100)}% zeros while keeping hidden-test accuracy "
-        f"at or above {thresh:.3f}. Use magnitude pruning, then recover with masked closed-form ridge "
-        "on the last Linear (no torch.optim / .backward). Score is 1.0 only if both targets are met. "
+        f"at or above {thresh:.3f}. Use magnitude pruning, then re-fit the surviving weights layer by "
+        "layer with closed-form ridge (no torch.optim / .backward). Score is 1.0 only if both targets are met. "
         "Call submit when done."
     )
 
