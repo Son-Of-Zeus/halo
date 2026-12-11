@@ -37,7 +37,7 @@ do_smoke() {
   say "Confirm no torch.optim / .backward appear in the decoded tool calls."
 }
 do_train() {
-  local cmd=("$PY" scripts/training/sft.py "$CFG" --report_to=none --output_dir "$CKPT_DIR")
+  local cmd=("$PY" scripts/training/sft.py "$CFG" --report_to=none --output_dir="$CKPT_DIR")
   say "+ PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ${cmd[*]}"
   [ "$DRY" = 1 ] || { [ -f "$DATA" ] || die "$DATA missing (run: python -m editor.wsp_py.build_dataset_v2)"
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True "${cmd[@]}"; }
