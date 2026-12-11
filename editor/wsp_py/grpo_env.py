@@ -108,7 +108,7 @@ class WspPyGRPOEnvironment(NativeToolUseEnvironment):
             raise ValueError(f"python_timeout must be >= 1, got {python_timeout}")
         self.python_timeout = int(python_timeout)
         self.sandbox_grace_s = float(sandbox_grace_s)
-        self._episodes: dict[int, WspEpisode] = {}
+        self._wsp_episodes: dict[int, WspEpisode] = {}
         self._lock = threading.Lock()
         super().__init__(tool_registry=build_tool_registry(), system_prompt=SYSTEM_PROMPT, **kwargs)
 
@@ -123,13 +123,13 @@ class WspPyGRPOEnvironment(NativeToolUseEnvironment):
     def _episode_for(self, trajectory: Trajectory, create: bool = True) -> WspEpisode | None:
         eid = trajectory.info["episode_id"]
         with self._lock:
-            ep = self._episodes.get(eid)
+            ep = self._wsp_episodes.get(eid)
         if ep is None and create:
             ctx = self._context(trajectory)
             ep = WspEpisode(ctx["family"], int(ctx["seed"]), ctx.get("kind") or "mlp",
                             timeout_s=self.python_timeout, grace_s=self.sandbox_grace_s)
             with self._lock:
-                self._episodes[eid] = ep
+                self._wsp_episodes[eid] = ep
         return ep
 
     @contextmanager
@@ -143,13 +143,13 @@ class WspPyGRPOEnvironment(NativeToolUseEnvironment):
 
     def _release_episode(self, episode_id: int) -> None:
         with self._lock:
-            ep = self._episodes.pop(episode_id, None)
+            ep = self._wsp_episodes.pop(episode_id, None)
         if ep is not None:
             ep.close()
 
     def close(self) -> None:
         with self._lock:
-            eps, self._episodes = list(self._episodes.values()), {}
+            eps, self._wsp_episodes = list(self._wsp_episodes.values()), {}
         for ep in eps:
             ep.close()
         super().close()

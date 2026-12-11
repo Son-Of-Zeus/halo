@@ -384,8 +384,25 @@ out["after_submit_msg"] = fin[0].observation[-1]["content"]
 out["distinct_answers"] = len(set(answers[:4]))
 out["metrics_keys"] = sorted(k for k in env.rollout_metrics(fin[0].trajectory) if k.startswith(("outcome/", "episode/python")))
 out["slices"] = fin[0].trajectory.info.get("slices")
+# Halo's episode loop settles finished episodes through EpisodeScoringMixin.settle_async, which calls the base
+# method EnvironmentBase._episodes(ids): no instance attribute may shadow it (or any other base callable).
+import asyncio
+base_callables = {}
+for cls in type(env).__mro__[1:]:
+    for name, val in vars(cls).items():
+        if callable(val) or isinstance(val, (classmethod, staticmethod, property)):
+            base_callables.setdefault(name, cls.__name__)
+out["shadowed_base_callables"] = sorted(a for a in vars(env) if a in base_callables)
+out["base_episodes_is_callable"] = callable(getattr(env, "_episodes", None))
+try:
+    asyncio.run(env.settle_async(list(ids)))
+    env.settle(list(ids))
+    out["settle_ok"] = True
+except Exception as exc:
+    out["settle_ok"] = False
+    out["settle_error"] = f"{type(exc).__name__}: {exc}"
 env.cleanup(ids)
-out["live_after_cleanup"] = len(env._episodes)
+out["live_after_cleanup"] = len(env._wsp_episodes)
 env.close()
 out["sigalrm_default"] = signal.getsignal(signal.SIGALRM) == signal.SIG_DFL
 print("RESULT " + json.dumps(out))
@@ -409,6 +426,13 @@ def test_adapter_registration_and_schema(adapter_result):
     r = adapter_result
     assert r["registered"] and r["is_native"] and r["schemas_equal"] and r["system_ok"]
     assert r["unknown_kwarg_raises"]
+    assert r["shadowed_base_callables"] == [], r["shadowed_base_callables"]
+    assert r["base_episodes_is_callable"]
+
+
+def test_adapter_settle_async_on_completed_episodes(adapter_result):
+    r = adapter_result
+    assert r["settle_ok"], r.get("settle_error")
 
 
 def test_adapter_concurrent_episodes_rewards(adapter_result):
@@ -481,7 +505,7 @@ for t in range(4):
 out["e0"], out["e1"] = tr["e0"], tr["e1"]
 r1 = env._trajectories[ids[1]] if hasattr(env, "_trajectories") else None
 env.cleanup(ids)
-out["live_after_cleanup"] = len(env._episodes)
+out["live_after_cleanup"] = len(env._wsp_episodes)
 env.close()
 
 # B: a text-only turn on the driver's last turn ends the episode (last_turn flag), graded as it stands.
