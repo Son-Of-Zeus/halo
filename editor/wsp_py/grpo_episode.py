@@ -218,14 +218,24 @@ class WspEpisode:
     submitted: bool = False
     submit_score: float | None = None
     _turn_error: bool = False
+    sandbox: SubprocessSandbox | None = field(default=None, init=False)
+    start_error: str | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.seed = int(self.seed)
         self.task = GT.build_task(self.family, self.seed, self.kind)
         self._dir = tempfile.mkdtemp(prefix=f"wsp_grpo_{self.family}_{self.seed}_")
         self._bundle = write_bundle(GT.public_bundle(self.task), self._dir)
-        self.sandbox = SubprocessSandbox(self._bundle, timeout_s=self.timeout_s, grace_s=self.grace_s)
+        try:
+            self.sandbox = SubprocessSandbox(self._bundle, timeout_s=self.timeout_s, grace_s=self.grace_s)
+        except Exception as e:  # noqa: BLE001 - infra fault: never raise into the Ray actor's env.step
+            self.start_error = f"{type(e).__name__}: {e}"
         self._result: dict[str, Any] | None = None
+
+    @property
+    def infra_failed(self) -> bool:
+        """The sandbox never started, or is dead after a failed restart: the episode cannot be graded fairly."""
+        return self.sandbox is None or not self.sandbox.alive
 
     # ---- turn accounting (called by the environment around each assistant turn)
     def begin_turn(self) -> None:
@@ -244,6 +254,8 @@ class WspEpisode:
             return "Error: run_python needs a string argument 'code'."
         self.codes.append(code)
         self.n_python_calls += 1
+        if self.sandbox is None:
+            return f"[stderr]\nRuntimeError: the sandbox is unavailable ({self.start_error})"
         out = self.sandbox.run(code)
         if "[stderr]" in out:
             self.n_python_errors += 1
@@ -251,6 +263,8 @@ class WspEpisode:
         return out
 
     def _current_state(self) -> dict | None:
+        if self.sandbox is None:
+            return None
         path = os.path.join(self._dir, f"state_{len(self.codes)}.pt")
         if not self.sandbox.export_state(path):
             return None
@@ -277,12 +291,13 @@ class WspEpisode:
             verifier = self.submit_score if self.submitted else self._grade_now()
             self._result = {**compute_reward(verifier, self.codes, self.python_error_turns),
                             "submitted": self.submitted, "n_python_calls": self.n_python_calls,
-                            "n_python_errors": self.n_python_errors, "sandbox_restarts": self.sandbox.restarts,
+                            "n_python_errors": self.n_python_errors, "sandbox_restarts": self.sandbox.restarts if self.sandbox is not None else 0,
                             "family": self.family}
         return self._result
 
     def close(self) -> None:
         try:
-            self.sandbox.close()
+            if self.sandbox is not None:
+                self.sandbox.close()
         finally:
             shutil.rmtree(self._dir, ignore_errors=True)

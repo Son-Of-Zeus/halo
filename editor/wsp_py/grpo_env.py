@@ -183,6 +183,10 @@ class WspPyGRPOEnvironment(NativeToolUseEnvironment):
     def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
         try:
             ep = self._episode_for(trajectory, create=False)
+            if ep is not None and ep.infra_failed:
+                # The sandbox never started or died without a restart: an infra fault, not the model's doing. Mark the
+                # episode invalid (left out of the group baseline) instead of grading a missing state as 0.
+                return self._invalid_grade(trajectory, "wsp_py sandbox unavailable (startup/restart failure)")
             if ep is not None:
                 result = ep.final_result()
             else:

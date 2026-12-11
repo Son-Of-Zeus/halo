@@ -37,8 +37,31 @@ from typing import Any
 MAX_OUTPUT_CHARS = 4000
 DEFAULT_TIMEOUT_S = 5
 DEFAULT_GRACE_S = 3.0
-STARTUP_TIMEOUT_S = 120.0
+STARTUP_TIMEOUT_S = 300.0
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _usable_cpus() -> int:
+    """CPUs this process may use (affinity set); the trainer container sees its cgroup's share through it."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _start_slots() -> int:
+    """Concurrent sandbox STARTS allowed in this process. Halo's own sandbox gate defaults to the usable CPUs per
+    process and warns that oversubscribed cores make correct runs time out from starvation
+    (agent-docs/training-methods/async-grpo/environments/sandbox.md#concurrency-and-sizing). A torch-importing start is
+    the CPU-heavy part, so at most half the usable CPUs (at least 2) start at once; the rest queue BEFORE their
+    startup deadline begins. Override with WSP_SANDBOX_START_SLOTS."""
+    raw = os.environ.get("WSP_SANDBOX_START_SLOTS")
+    if raw:
+        return max(1, int(raw))
+    return max(2, _usable_cpus() // 2)
+
+
+_START_GATE = threading.BoundedSemaphore(_start_slots())
 
 
 def truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -63,6 +86,7 @@ class SubprocessSandbox:
         self.grace_s = float(grace_s)
         self.python = python or sys.executable
         self.restarts = 0
+        self.startup_failures = 0
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         self._buf = b""
@@ -70,6 +94,16 @@ class SubprocessSandbox:
 
     # ---- process management
     def _start(self) -> None:
+        """Spawn the worker and load the task. On ANY failure (startup timeout, death, bad load) the half-started
+        worker is killed before the error propagates, so a failed start never leaks a process."""
+        with _START_GATE:
+            try:
+                self._spawn_and_load()
+            except BaseException:
+                self._kill()
+                raise
+
+    def _spawn_and_load(self) -> None:
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join([str(REPO_ROOT), env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
         for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
@@ -85,7 +119,6 @@ class SubprocessSandbox:
         self._buf = b""
         reply = self._request({"op": "load", "path": self.bundle_path}, deadline=STARTUP_TIMEOUT_S)
         if not reply.get("ok"):
-            self.close()
             raise SandboxDied(f"sandbox failed to load the task: {reply.get('error')}")
 
     def _kill(self) -> None:
@@ -140,16 +173,32 @@ class SubprocessSandbox:
         line, self._buf = self._buf.split(b"\n", 1)
         return json.loads(line.decode())
 
+    @property
+    def alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
     def _restart(self, why: str) -> str:
+        """Restart from the pristine bundle. A failed restart never raises: the sandbox stays dead, the model is told,
+        and the next call tries to start it again."""
         self._kill()
         self.restarts += 1
-        self._start()
+        try:
+            self._start()
+        except Exception as e:  # noqa: BLE001 - TimeoutError / SandboxDied / OSError: degrade, never crash the actor
+            self.startup_failures += 1
+            self._kill()
+            return (f"\n[sandbox] {why}; restarting the sandbox failed ({type(e).__name__}: {e}). `model` is "
+                    "unavailable until a later call manages to restart it.")
         return f"\n[sandbox] {why}; the sandbox was restarted and `model` was reset to its original weights."
 
     # ---- API
     def run(self, code: str) -> str:
         """Run one cell. Returns the eval-format text: stdout, then ``[stderr]`` + traceback on any error."""
         with self._lock:
+            if not self.alive:  # an earlier restart failed: try again before running the cell
+                note = self._restart("the sandbox was not running")
+                if not self.alive:
+                    return truncate(f"[stderr]\nRuntimeError: the sandbox is unavailable{note}")
             try:
                 reply = self._request({"op": "run", "code": code, "timeout": self.timeout_s},
                                       deadline=self.timeout_s + self.grace_s)

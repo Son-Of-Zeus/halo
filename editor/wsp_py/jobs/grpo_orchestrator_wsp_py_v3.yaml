@@ -50,8 +50,15 @@ eval_strategy: "no"              # the wsp_py held-out evals run separately with
 rollout_backend: vllm
 rollout_server_url: http://vllm:8000   # overridden on the CLI with the network-group alias
 rollout_connection_timeout: 900.0      # vLLM is a separate job: image pull + 16 GB download + load can take >10 min
-rollout_actor_budget: 64               # = one round's 64 episodes in flight at once
-max_concurrent_rollouts: 64            # whole round in one wave (default would be the same; pinned explicitly)
+rollout_actor_budget: 16               # 16 env actors: each episode runs its own torch-importing CPU sandbox process,
+                                       # and the trainer container has ~23 vCPU shared with the trainer + 16 actors.
+                                       # Halo: size the pool to the env's CPU-side cost for sandbox-backed envs
+                                       # (agent-docs/infrastructure/ray.md#pool-sizing); oversubscribed cores make
+                                       # runs time out from starvation (sandbox.md#concurrency-and-sizing). 64 actors
+                                       # saturated the cores and likely contributed to the startup timeouts
+                                       # ("sandbox did not answer in time") seen in the earlier smoke.
+max_concurrent_rollouts: 16            # one actor per in-flight episode; a 64-episode round runs in 4 waves.
+                                       # A value below the actor count would be raised to it, so keep them equal.
 request_timeout: 600.0                 # one 8k-token turn under 64-way batching + weight-sync pauses (default 120)
 episode_timeout: 2400.0                # 15 turns x (gen + <=8 s sandbox); below DIST_NCCL_TIMEOUT_MINUTES=60
 max_retries: 1                         # a failed request retries once, then the episode masks (default 3 stalls the round)

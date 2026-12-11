@@ -690,3 +690,60 @@ def test_launch_script_dry_run(kind, tmp_path):
     for f in ("grpo_env.py", "grpo_train.py", "grpo_tasks.py", "grpo_sandbox.py", "grpo_episode.py", "__init__.py",
               "jobs/grpo_orchestrator_wsp_py_v3.yaml", "data/grpo_v3_train.jsonl"):
         assert (bundle / f).exists(), f
+
+
+# ----------------------------------------------------------------------------------------------------- startup faults
+def _worker_pids() -> set[int]:
+    out = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout.splitlines()
+    return {int(l.split()[0]) for l in out if "-m editor.wsp_py.grpo_sandbox" in l}
+
+
+def _bundle(tmp_path, i=3):
+    fam, seed, kind = _dead_task(i)
+    return write_bundle(GT.public_bundle(GT.build_task(fam, seed, kind)), tmp_path)
+
+
+def test_startup_timeout_kills_worker_no_leak(tmp_path, monkeypatch):
+    from editor.wsp_py import grpo_sandbox as GS
+    monkeypatch.setattr(GS, "STARTUP_TIMEOUT_S", 0.2)
+    before = _worker_pids()
+    with pytest.raises(TimeoutError, match="did not answer in time"):
+        SubprocessSandbox(_bundle(tmp_path))
+    import time
+    time.sleep(0.5)
+    assert _worker_pids() - before == set()
+
+
+def test_episode_survives_startup_failure(tmp_path, monkeypatch):
+    from editor.wsp_py import grpo_sandbox as GS
+    monkeypatch.setattr(GS, "STARTUP_TIMEOUT_S", 0.2)
+    fam, seed, kind = _dead_task(4)
+    ep = GE.WspEpisode(fam, seed, kind)            # must not raise into env.step
+    try:
+        assert ep.sandbox is None and ep.start_error and ep.infra_failed
+        assert "unavailable" in ep.run_python("print(1)")
+        ep.close()
+    finally:
+        ep.close()
+    monkeypatch.setattr(GS, "STARTUP_TIMEOUT_S", 300.0)
+    ep2 = GE.WspEpisode(fam, seed, kind)
+    try:
+        assert not ep2.infra_failed
+    finally:
+        ep2.close()
+
+
+def test_failed_restart_degrades_then_recovers(tmp_path, monkeypatch):
+    from editor.wsp_py import grpo_sandbox as GS
+    sb = SubprocessSandbox(_bundle(tmp_path, 5), timeout_s=2, grace_s=1)
+    try:
+        monkeypatch.setattr(GS, "STARTUP_TIMEOUT_S", 0.2)
+        out = sb.run("import os; os._exit(3)")     # dies -> restart -> restart startup times out
+        assert "restarting the sandbox failed" in out and not sb.alive and sb.startup_failures == 1
+        out = sb.run("print(1)")                   # still cannot start: reported, no exception
+        assert "unavailable" in out
+        monkeypatch.setattr(GS, "STARTUP_TIMEOUT_S", 300.0)
+        assert sb.run("print(40 + 2)").strip() == "42"   # next call restarts successfully
+        assert sb.alive
+    finally:
+        sb.close()
