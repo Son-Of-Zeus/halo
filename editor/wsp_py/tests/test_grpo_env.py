@@ -260,6 +260,21 @@ def test_grpo_code_is_gradient_free(name):
     assert not used, f"{name} uses {sorted(used)} in code"
 
 
+def test_grpo_train_disables_dataset_map_multiprocessing():
+    """Environmental GRPO ignores a YAML dataset_num_proc, so grpo_train.py sets HALO_DATASET_NUM_PROC=1 before any
+    Halo import; Halo maps 1 to num_proc=None (in-process)."""
+    src = (WSP / "grpo_train.py").read_text()
+    tree = ast.parse(src)
+    set_line = min(n.lineno for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value == "HALO_DATASET_NUM_PROC")
+    halo_lines = [n.lineno for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))
+                  and (getattr(n, "module", "") or "").split(".")[0] in ("halo", "scripts")
+                  or isinstance(n, ast.ImportFrom) and (n.module or "").startswith("editor.wsp_py.grpo_env")]
+    assert halo_lines and set_line < min(halo_lines)
+    assert 'os.environ.setdefault("HALO_DATASET_NUM_PROC", "1")' in src
+    src_cm = (ROOT / "halo/data/pipeline/coordinated_map.py").read_text()
+    assert "effective_num_proc = num_proc if _maps_in_workers(num_proc) else None" in src_cm
+
+
 def test_system_prompt_and_tool_schemas_match_sft():
     from editor.wsp_py.solver import SYSTEM
     assert GE.SYSTEM_PROMPT == SYSTEM
