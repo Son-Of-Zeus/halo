@@ -27,7 +27,6 @@ assistant_message_template: "<|im_start|>assistant\n"
 interleaved_thinking: false
 # These rows never contain the "Call a tool, or call submit." nudge, so there is nothing to mask (and the
 # option needs packing, which is off below).
-mask_assistant_turns_before_nudge: false
 train_on_completions_only: true
 test_size: 0.05   # ~39 rows held out for the per-epoch eval loss
 
