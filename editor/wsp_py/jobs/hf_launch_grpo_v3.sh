@@ -42,7 +42,8 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 GROUP="wsp-grpo-v3-${RUN_KIND}-${STAMP}"
 
 if [ "$RUN_KIND" = smoke ]; then
-  RUN_DIR="/outputs/grpo-wsp-py-v3-smoke"; TIMEOUT="${TIMEOUT:-2h}"
+  RUN_DIR="/outputs/${GROUP}"   # unique per launch (GROUP carries the timestamp): retries never collide
+  TIMEOUT="${TIMEOUT:-2h}"
   EXTRA="--max_steps=3 --save_steps=3 --warmup_steps=0 --push_to_hub=false --output_dir=${RUN_DIR}"
 else
   RUN_DIR="/outputs/grpo-wsp-py-v3"; TIMEOUT="${TIMEOUT:-14h}"
