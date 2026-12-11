@@ -487,7 +487,7 @@ def main(argv=None) -> dict:
     for s in splits:
         for row in load_rows(s, args.limit):
             for sd in seeds:
-                if (row["split"], row["family"], row["seed"], sd) in done:
+                if (s, row["family"], row["seed"], sd) in done:
                     continue
                 jobs.append({"split": s, "row": row, "eval_seed": sd, "cfg": cfg})
     print(f"[eval_runner] model={args.model} mode={args.mode} send_reasoning={send} splits={splits} seeds={seeds} "
