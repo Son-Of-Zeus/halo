@@ -1,0 +1,88 @@
+# DRAFT — not run. LoRA SFT for nvidia/Nemotron-Orchestrator-8B on the wsp_py scripted dataset
+# (two tools: run_python + submit). Same schema/keys as editor/jobs/sft_orchestrator_brev.yaml.
+#
+# Launch (GPU box, from the repo root; see editor/wsp_py/jobs/run_step3_sft_and_eval.sh):
+#   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+#     python scripts/training/sft.py editor/wsp_py/jobs/sft_orchestrator_wsp_py.yaml --report_to=none
+# Smoke first (3 steps, decoded samples printed so <think> blocks, tool tags and the loss mask can be checked):
+#     ... --max_steps=3 --log_decoded_samples=true --output_dir=checkpoints/sft-orchestrator-8b-wsp-py-smoke
+#
+# Dataset: editor/wsp_py/data/sft_train.jsonl (780 rows = 60 x 13 families; gitignored, rebuild with
+#   python -m editor.wsp_py.build_dataset). Rows have `prompt` (system/user/assistant+tool_calls/tool messages,
+#   assistant turns carry `reasoning_content`) and `tools` (the 2 tool schemas), exactly like the brev rows.
+#
+# Length: rows are 391 / 638 / 911 tokens (min / median / max, from the dataset manifest, before the ~0.6k
+# tool-schema header), so max_length 4096 leaves >2x headroom. Rows over max_length are DROPPED, not truncated.
+
+# --- Model ---
+model_name_or_path: nvidia/Nemotron-Orchestrator-8B
+
+# --- Dataset ---
+dataset:
+- editor/wsp_py/data/sft_train.jsonl  # local; must exist on the GPU box (data/ is gitignored)
+conversation_field: prompt
+tools_field: tools
+assistant_message_template: "<|im_start|>assistant\n"
+# Same as brev: Orchestrator's Qwen3 template keeps earlier <think> blocks in a tool loop (one user message).
+interleaved_thinking: false
+# These rows never contain the "Call a tool, or call submit." nudge, so there is nothing to mask (and the
+# option needs packing, which is off below).
+mask_assistant_turns_before_nudge: false
+train_on_completions_only: true
+test_size: 0.05   # ~39 rows held out for the per-epoch eval loss
+
+# --- LoRA (same as brev) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+# 741 train rows / (1 x 16) = ~47 optimizer steps per epoch, ~94 total (brev: 4 accumulation, 15 steps/epoch).
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2.0
+# 1e-4 = what sft_orchestrator_brev.yaml used (kept so ep1/ep2 here are comparable with the weditor run). The
+# fallback is 5e-5 if the SFT'd model loses general ability or the eval loss turns up after epoch 1.
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 0.1   # <1 = a fraction of total steps (same value brev ran with)
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+# --- Sequence Length & Packing ---
+# Rows are short and independent; packing off keeps every optimizer step the same size and the per-epoch
+# checkpoints clean. (Set packing: true only together with mask_assistant_turns_before_nudge if nudge rows are added.)
+max_length: 4096
+packing: false
+
+# --- Output (per-epoch checkpoints: lowest checkpoint-N = end of epoch 1, highest = end of epoch 2) ---
+output_dir: checkpoints/sft-orchestrator-8b-wsp-py
+eval_strategy: epoch
+save_strategy: epoch
+save_total_limit: 3
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Precision & reproducibility ---
+bf16: true
+seed: 42
+data_seed: 42
+max_grad_norm: 1.0
+
+# --- Data ---
+dataloader_num_workers: 2
+# log_decoded_samples: true   # turn on for the 3-step smoke run (see header)
+
+# GPU notes (estimates; not measured): LoRA, batch 1, <=4k tokens, grad-ckpt: well under 40 GB; one H100/H200 is plenty.
