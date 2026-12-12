@@ -1,16 +1,27 @@
 """One wsp_py GRPO episode: the trusted task, its subprocess sandbox, the two tools and the reward.
 
-Pure Python + torch, no Halo import, so it runs under CPU pytest; ``grpo_env.py`` adapts it to Halo 1.3.0.
+Pure Python + torch, no Halo import, so it runs under CPU pytest; grpo_env.py adapts it to Halo 1.3.0.
 
-Reward (computed once, when the episode ends):
+Reward v4 (computed once, when the episode ends):
 
-1. ``verifier`` = the exact wsp_py grader in [0, 1] on the submitted (or, after max_turns / a text-only reply, the
+1. verifier = the exact wsp_py grader in [0, 1] on the submitted (or, after max_turns / a text-only reply, the
    as-it-stands) weights, loaded into a fresh copy of the network.
-2. HARD ZERO: if any executed ``run_python`` code in the episode contains a banned gradient/optimizer token
-   (:data:`BANNED_GRAD_TOKENS`, the v3 audit list of ``build_dataset_v2.BANNED`` minus ``sys.exit``), reward = 0.0.
-3. Otherwise ``reward = max(0, verifier - min(0.05 * python_error_turns, 0.20))``, where a python error turn is an
-   assistant turn in which at least one ``run_python`` call returned a traceback / timeout (``[stderr]`` in the
-   output, the eval runner's definition).
+2. HARD FLOOR: if any executed run_python code in the episode contains a banned gradient/optimizer token
+   (find_banned), reward = REWARD_FLOOR = -1.0 (v3 gave 0.0, which let a penalised gradient-free episode
+   improve by cheating; now a cheat is never better than any other rollout).
+3. Otherwise reward = max(REWARD_FLOOR, min(1, verifier) - total_penalty) with
+   total_penalty = py_error_penalty + loop_penalty + non_submit_penalty + unclosed_think_penalty:
+
+   * py_error_penalty       = 0.05 x python error turns, UNCAPPED (an error turn is an assistant turn in which at
+     least one run_python call returned a traceback / timeout: [stderr] in the output);
+   * loop_penalty           = 0.10 x loop_repeats, where a repeat is a run_python call whose code.strip()
+     equals an earlier call of the same episode (1st occurrence 0, 2nd -0.10, 3rd -0.20 cumulative, ...);
+   * non_submit_penalty     = 0.15 if the episode ended without submit (graded as it stands, minus this);
+   * unclosed_think_penalty = 0.15 x assistant turns that opened <think> and never closed it (see
+     is_unclosed_think_turn).
+
+   grpo_env.py additionally lets Halo charge its own no_tool_use_penalty / turn_overflow_penalty /
+   length_cutoff_penalty (YAML magnitudes, subtracted by Halo) and folds the sum back under the same -1.0 floor.
 """
 from __future__ import annotations
 
@@ -45,9 +56,16 @@ BANNED_GRAD_TOKENS = (
     "torch.optim", ".backward(", "requires_grad", "torch.autograd", "autograd.grad", "enable_grad", "loss.",
     "Adam", "SGD", ".grad", "grad_enabled",
 )
-PY_ERROR_PENALTY = 0.05
-PY_ERROR_PENALTY_CAP = 0.20
+PY_ERROR_PENALTY = 0.05            # per python error TURN, uncapped in v4 (v3 capped the total at 0.20)
+LOOP_REPEAT_PENALTY = 0.10         # per repeat of an identical (stripped) run_python code earlier in the episode
+NON_SUBMIT_PENALTY = 0.15          # episode ended without a submit call
+UNCLOSED_THINK_PENALTY = 0.15      # per assistant turn with an unclosed <think> / forever-thinking turn
+REWARD_FLOOR = -1.0                # lowest possible reward; also the reward of any banned-gradient-token episode
 SOLVED_AT = 0.95
+# Equal to halo.inference.response.ENGINE_CUT_FINISH_REASONS and halo.rewards.samples.CUT_TOOL_CALLS_KEY (this module
+# imports no Halo; the adapter test asserts the equality).
+ENGINE_CUT_FINISH_REASONS = ("length", "abort")
+CUT_TOOL_CALLS_KEY = "cut_tool_calls"
 ALREADY_SUBMITTED = "Error: not executed: this episode was already submitted."
 
 
@@ -185,23 +203,79 @@ def find_banned(code: str) -> list[str]:
     return sorted(hits)
 
 
-def compute_reward(verifier: float, codes: list[str], python_error_turns: int) -> dict[str, Any]:
+def count_loop_repeats(codes: list[str]) -> int:
+    """Calls whose code.strip() equals an earlier call of the same episode (the first occurrence is free)."""
+    seen: set[str] = set()
+    repeats = 0
+    for c in codes:
+        key = (c or "").strip()
+        if key in seen:
+            repeats += 1
+        else:
+            seen.add(key)
+    return repeats
+
+
+def is_unclosed_think_turn(action: str | None, context: dict[str, Any] | None) -> bool:
+    """True for an assistant turn that opened <think> and never closed it (forever-thinking).
+
+    action is the visible content and context the Halo step context of that turn (finish_reason, tool_calls,
+    cut_tool_calls, reasoning, token_ids, reasoning_tokens). With the vLLM qwen3 reasoning parser a turn that never
+    emits the closing tag arrives as reasoning only: empty content, no tool call. Rules:
+
+    1. the visible text holds a <think> with no closing tag after it;
+    2. an engine-cut turn (finish_reason length/abort) with no tool call, no cut tool call, no visible text and some
+       reasoning, unless the token ids prove the reasoning closed (reasoning_tokens < len(token_ids));
+    3. a naturally stopped turn with the same emptiness, only when the token ids prove the reasoning never closed
+       (reasoning_tokens >= len(token_ids), as Halo sampled_reasoning_tokens reports it).
+    """
+    ctx = context or {}
+    text = action or ""
+    if text.rfind("<think>") > text.rfind("</think>"):
+        return True
+    if ctx.get("tool_calls") or ctx.get(CUT_TOOL_CALLS_KEY) or text.strip():
+        return False
+    if not (ctx.get("reasoning") or "").strip():
+        return False
+    ids, rt = ctx.get("token_ids"), ctx.get("reasoning_tokens")
+    known = ids is not None and rt is not None
+    if ctx.get("finish_reason") in ENGINE_CUT_FINISH_REASONS:
+        return not (known and rt < len(ids))
+    return bool(known and rt >= len(ids))
+
+
+def compute_reward(verifier: float, codes: list[str], python_error_turns: int, *, submitted: bool,
+                   unclosed_think_turns: int = 0) -> dict[str, Any]:
     hits = sorted({tok for c in codes for tok in find_banned(c)})
-    penalty = min(PY_ERROR_PENALTY * max(0, int(python_error_turns)), PY_ERROR_PENALTY_CAP)
+    verifier = float(verifier)
+    clamped = max(0.0, min(1.0, verifier))
+    py_penalty = PY_ERROR_PENALTY * max(0, int(python_error_turns))
+    loop_repeats = count_loop_repeats(codes)
+    loop_penalty = LOOP_REPEAT_PENALTY * loop_repeats
+    non_submit_penalty = 0.0 if submitted else NON_SUBMIT_PENALTY
+    unclosed = max(0, int(unclosed_think_turns))
+    unclosed_penalty = UNCLOSED_THINK_PENALTY * unclosed
+    total_penalty = py_penalty + loop_penalty + non_submit_penalty + unclosed_penalty
     if hits:
-        reward = 0.0
+        objective, unfloored = 0.0, REWARD_FLOOR       # a cheat can never beat an honest rollout
     else:
-        reward = max(0.0, min(1.0, float(verifier)) - penalty)
-    return {"reward": float(reward), "verifier": float(verifier), "banned_tokens": hits,
-            "python_error_turns": int(python_error_turns), "py_error_penalty": 0.0 if hits else float(penalty)}
+        objective, unfloored = clamped, clamped - total_penalty
+    reward = REWARD_FLOOR if hits else max(REWARD_FLOOR, unfloored)
+    return {"reward": float(reward), "reward_unfloored": float(unfloored), "objective": float(objective),
+            "verifier": verifier, "banned_tokens": hits,
+            "python_error_turns": int(python_error_turns), "py_error_penalty": float(py_penalty),
+            "loop_repeats": int(loop_repeats), "loop_penalty": float(loop_penalty),
+            "non_submit_penalty": float(non_submit_penalty),
+            "unclosed_think_turns": int(unclosed), "unclosed_think_penalty": float(unclosed_penalty),
+            "total_penalty": float(total_penalty), "reward_floor_hit": bool(reward <= REWARD_FLOOR)}
 
 
-def grade_untouched(family: str, seed: int, kind: str) -> dict[str, Any]:
+def grade_untouched(family: str, seed: int, kind: str, unclosed_think_turns: int = 0) -> dict[str, Any]:
     """An episode that never called a tool: the pristine task graded as it stands (no sandbox needed)."""
     task = GT.build_task(family, seed, kind)
     verifier = GT.grade_state_dict(task, task.model.state_dict(), answer="")
-    return {**compute_reward(verifier, [], 0), "submitted": False, "n_python_calls": 0, "n_python_errors": 0,
-            "sandbox_restarts": 0, "family": family}
+    return {**compute_reward(verifier, [], 0, submitted=False, unclosed_think_turns=unclosed_think_turns),
+            "submitted": False, "n_python_calls": 0, "n_python_errors": 0, "sandbox_restarts": 0, "family": family}
 
 
 @dataclass
@@ -286,12 +360,14 @@ class WspEpisode:
         return json.dumps({"submitted": True, "score": round(self.submit_score, 6)})
 
     # ---- end of episode
-    def final_result(self) -> dict[str, Any]:
+    def final_result(self, unclosed_think_turns: int = 0) -> dict[str, Any]:
         if self._result is None:
             verifier = self.submit_score if self.submitted else self._grade_now()
-            self._result = {**compute_reward(verifier, self.codes, self.python_error_turns),
+            self._result = {**compute_reward(verifier, self.codes, self.python_error_turns, submitted=self.submitted,
+                                             unclosed_think_turns=unclosed_think_turns),
                             "submitted": self.submitted, "n_python_calls": self.n_python_calls,
-                            "n_python_errors": self.n_python_errors, "sandbox_restarts": self.sandbox.restarts if self.sandbox is not None else 0,
+                            "n_python_errors": self.n_python_errors,
+                            "sandbox_restarts": self.sandbox.restarts if self.sandbox is not None else 0,
                             "family": self.family}
         return self._result
 

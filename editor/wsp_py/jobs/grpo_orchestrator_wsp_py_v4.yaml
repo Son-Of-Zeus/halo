@@ -1,0 +1,133 @@
+# GRPO v4 - PREPARED, NOT RUN. Halo 1.3.0 online multi-turn GRPO (scripts/training/grpo/environmental.py) for the wsp_py
+# v3 ep2 model, environment_type wsp_py (editor/wsp_py/grpo_env.py). Same start point, LoRA shape and task pool as v3;
+# v4 changes the REWARD (editor/wsp_py/grpo_episode.py) and a few hyperparameters:
+#   reward   = max(-1.0, min(1, verifier) - 0.05 x python_error_turns (UNCAPPED) - 0.10 x loop_repeats
+#              - 0.15 (no submit) - 0.15 x unclosed_think_turns), hard -1.0 on any banned gradient token;
+#   Halo's own shaping knobs below are non-zero MAGNITUDES (Halo subtracts them: halo/environments/protocols/
+#   native_tool_use.py _tool_use_shaping, validated >= 0 by require_finite(ge=0)); grpo_env.py folds them under the same
+#   -1.0 floor (reward/tool_shaping + reward/wsp_penalty + reward/objective = the episode reward).
+#   learning_rate 1.0e-05 (v3 5.0e-06), beta 0.005 (v3 0.01), save_steps 16 (v3 8): checkpoints 16/32/48/64 all kept.
+#
+# Start point: v3 ep2 LoRA merged into nvidia/Nemotron-Orchestrator-8B (editor/wsp_py/jobs/hf_merge_v3_ep2.sh), then a
+# FRESH LoRA on top. With use_peft + beta > 0 the KL reference is the adapter-disabled model = merged v3 ep2.
+#
+# Launch: editor/wsp_py/jobs/hf_launch_grpo_v4.sh (two network-grouped HF Jobs: vLLM rollout server + trainer). Inside the
+# trainer job:
+#   PYTHONPATH=/bundle:/workspace torchrun --nproc_per_node=1 /bundle/editor/wsp_py/grpo_train.py <this yaml> \
+#     --rollout_server_url=http://<vllm alias>:8000
+# The rollout server (separate job, public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0) must run with:
+#   --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3 --max-model-len 40960 --dtype bfloat16
+#   --weight-transfer-config '{"backend":"nccl"}' --return-tokens-as-token-ids --logprobs-mode processed_logprobs
+#   --enable-prefix-caching          (+ env VLLM_SERVER_DEV_MODE=1)
+
+# --- Model -------------------------------------------------------------------------------------------------------
+model_name_or_path: Son-Of-Zeus/nemotron-orchestrator-8b-wsp-py-sft-v3-merged
+attn_implementation: flash_attention_2   # Hopper image (no FA4); Qwen3 dense
+use_peft: true                            # fresh LoRA, same shape as SFT v1/v2/v3
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+# --- Environment (EnvironmentConfig) -----------------------------------------------------------------------------
+environment_type: wsp_py
+max_turns: 15                    # = eval_runner --max-turns
+rewards:
+- source: environment            # objective = verifier in [0,1]; wsp_penalty (grpo_env.py) carries the v4 penalties and the -1.0 floor
+environment_kwargs:
+  python_timeout: 5              # = eval sandbox timeout (s); subprocess sandbox, hard kill at timeout + grace
+  sandbox_grace_s: 3.0
+  carry_reasoning: true          # engine sees the last assistant turn's <think> (SFT/eval kept all earlier ones; closest Halo option)
+  max_length_cutoff_recoveries: 2  # an engine-cut/empty turn gets a nudge up to twice, then the episode ends truncated
+  # Halo shaping knobs are MAGNITUDES >= 0 and Halo SUBTRACTS them (native_tool_use.py:257-262): never write negatives.
+  no_tool_use_penalty: 0.10      # once, on an episode that made no tool call (-0.10)
+  turn_overflow_penalty: 0.15    # once, on an episode that ends truncated (max_turns, or a cut/empty turn it could not recover) (-0.15)
+  length_cutoff_penalty: 0.10    # per recovered engine-cut / empty turn, up to max_length_cutoff_recoveries (-0.10 each)
+
+# --- Dataset (EnvironmentalGRPOScriptArguments) ------------------------------------------------------------------
+dataset:
+- /bundle/editor/wsp_py/data/grpo_v3_train.jsonl   # unchanged v3 pool: 512 rows (75% weak / 25% strong), 0 overlap with SFT + evals
+prompt_field: prompt
+context_fields: [task_id, family, seed, kind]      # the env rebuilds the exact task from (family, seed, kind)
+max_prompt_length: null
+eval_strategy: "no"              # the wsp_py held-out evals run separately with eval_runner (comparable numbers)
+
+# --- Rollout server + Ray workers (AsyncRolloutConfig) -----------------------------------------------------------
+rollout_backend: vllm
+rollout_server_url: http://vllm:8000   # overridden on the CLI with the network-group alias
+rollout_connection_timeout: 900.0      # vLLM is a separate job: image pull + 16 GB download + load can take >10 min
+rollout_actor_budget: 16               # 16 env actors: each episode runs its own torch-importing CPU sandbox process,
+                                       # and the trainer container has ~23 vCPU shared with the trainer + 16 actors.
+                                       # Halo: size the pool to the env's CPU-side cost for sandbox-backed envs
+                                       # (agent-docs/infrastructure/ray.md#pool-sizing); oversubscribed cores make
+                                       # runs time out from starvation (sandbox.md#concurrency-and-sizing). 64 actors
+                                       # saturated the cores and likely contributed to the startup timeouts
+                                       # ("sandbox did not answer in time") seen in the earlier smoke.
+max_concurrent_rollouts: 16            # one actor per in-flight episode; a 64-episode round runs in 4 waves.
+                                       # A value below the actor count would be raised to it, so keep them equal.
+request_timeout: 600.0                 # one 8k-token turn under 64-way batching + weight-sync pauses (default 120)
+episode_timeout: 2400.0                # 15 turns x (gen + <=8 s sandbox); below DIST_NCCL_TIMEOUT_MINUTES=60
+max_retries: 1                         # a failed request retries once, then the episode masks (default 3 stalls the round)
+sync_weights_every_n_steps: 1          # on-policy: push the folded LoRA every step (rollout_adapter_sync is Inkling-2 only)
+enable_prefetch: true                  # roll round k+1 while round k trains (1-step stale, IS-corrected)
+prefetch_depth: 1
+drop_degenerate_groups: true           # zero-variance groups (all 8 same reward) leave the loss
+truncation_alarm_rate: 0.25
+episode_error_rate_limit: 0.5
+
+# --- Rollout sampling --------------------------------------------------------------------------------------------
+rollout_temperature: 1.0               # IS reference must score at the sampling temperature (eval uses 0.6)
+rollout_top_p: 1.0
+rollout_max_tokens: 8192               # per turn = eval max_output_tokens (also pins max_completion_length)
+rollout_max_episode_tokens: 24576      # sampled over all turns; leaves room for prompt + tool outputs in 40960
+
+# --- GRPO objective ----------------------------------------------------------------------------------------------
+num_generations: 8
+loss_type: dapo                        # token-sum DAPO (Halo recipe default); clip-higher via epsilon_high
+epsilon: 0.2
+epsilon_high: 0.28
+beta: 0.005                            # KL to merged v3 ep2 (free with LoRA); v3 used 0.01
+num_iterations: 1
+scale_rewards: batch                   # global batch std, never per-group
+scale_rewards_std_floor: 0.1
+balance_token_mass: true               # failures run longer than solves: cancel net token-weighted push
+top_entropy_quantile: 1.0              # (required by balance_token_mass)
+mask_truncated_completions: false      # a truncated episode is a real failure signal here
+isr_geo_band_min: 0.95                 # IS trust region (engine <-> trainer ratio), recipe values
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.05
+skip_update_masked_frac: 0.4
+use_chunked_grpo_logprobs: true        # 151k vocab x long multi-turn rows: no full logits tensor
+packed_microbatch_tokens: 32768        # pack the many short per-turn rows into varlen micro-batches
+
+# --- Batch / optimizer -------------------------------------------------------------------------------------------
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 64        # 1 rank x 1 x 64 = 64 episodes/step = 8 prompts x G=8
+max_steps: 64                          # 64 x 8 = 512 prompts = 1 epoch of the pool
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 4
+weight_decay: 0.0
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+bf16: true
+
+# --- Output / Hub ------------------------------------------------------------------------------------------------
+output_dir: /outputs/grpo-wsp-py-v4     # bucket hf://buckets/Son-Of-Zeus/halo-runs (persists every checkpoint); v3 stays in /outputs/grpo-wsp-py-v3
+save_strategy: steps
+save_steps: 16                         # checkpoints at steps 16/32/48/64
+save_total_limit: 4                    # = all four milestone checkpoints are kept
+save_only_model: true
+push_to_hub: true
+hub_model_id: Son-Of-Zeus/nemotron-orchestrator-8b-wsp-py-grpo-v4
+hub_private_repo: true
+hub_strategy: every_save               # each save pushed (background) -> a crash never loses more than 8 steps
+logging_steps: 1
+logging_first_step: true
+log_completions: true
+report_to: none
+seed: 42
+data_seed: 42

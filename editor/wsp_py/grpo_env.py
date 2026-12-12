@@ -13,10 +13,18 @@ Verified against the Halo 1.3.0 source in this repo:
   call) does NOT end it: the model is nudged with the eval runner's "Call a tool, or call submit." and the episode
   goes on (``_finalize_text_response``, the ``code_contests.py`` pattern), so only ``submit``, ``max_turns``, an error
   or a timeout ends an episode; at ``max_turns`` the weights are graded as they stand, again like the eval runner;
-* ``_grade_episode`` returns ``EpisodeGrade(objective=reward)`` with the reward of :mod:`grpo_episode` (verifier, hard
-  0 on banned gradient tokens, -0.05 per python error turn capped at -0.20, clamped >= 0). Halo's own tool pricing
-  defaults (+0.05 per successful call, -0.1 per failed call) are set to 0 on the class, and the protocol penalties
-  default to 0, so the episode's total reward is exactly that objective (``reward/objective``).
+* _grade_episode returns EpisodeGrade(objective=verifier in [0, 1], shaping={"wsp_penalty": ...}). Halo requires
+  the objective in [0, 1] and prices every other term through a DECLARED shaping component (SHAPING_COMPONENTS), so
+  the v4 reward (verifier minus py-error / loop / non-submit / unclosed-think penalties, floor -1.0, hard -1.0 on
+  banned gradient tokens; see grpo_episode) is delivered as objective + wsp_penalty, where wsp_penalty is whatever
+  makes the episode total come out exactly right.
+* Halo's own knobs are YAML MAGNITUDES (>= 0) that NativeToolUseEnvironment._tool_use_shaping
+  (halo/environments/protocols/native_tool_use.py) SUBTRACTS in the tool_shaping component: no_tool_use_penalty
+  once on an episode with no tool call, turn_overflow_penalty once on a truncated episode, length_cutoff_penalty
+  per recovered engine-cut / empty turn. Halo computes them, not this module; _grade_episode reads that value and
+  folds it under the same -1.0 floor, so reward/objective + reward/tool_shaping + reward/wsp_penalty (the episode
+  total) is max(-1, wsp reward - halo shaping) and exactly -1.0 for a banned-token episode.
+* Halo's own tool pricing defaults (+0.05 per successful call, -0.1 per failed call) are set to 0 on the class.
 
 Register by importing this module (``grpo_train.py`` does, before running Halo's stock script).
 """
@@ -37,12 +45,14 @@ from halo.environments.registry import get_registered_environments, register_env
 from halo.environments.tools.definitions import NativeTool, NativeToolRegistry, ToolParameter
 
 from .grpo_episode import (
+    REWARD_FLOOR,
     RUN_PYTHON_SCHEMA,
     SOLVED_AT,
     SUBMIT_SCHEMA,
     SYSTEM_PROMPT,
     WspEpisode,
     grade_untouched,
+    is_unclosed_think_turn,
 )
 from .grpo_sandbox import DEFAULT_GRACE_S, DEFAULT_TIMEOUT_S
 
@@ -50,6 +60,7 @@ logger = logging.getLogger(__name__)
 
 ENV_NAME = "wsp_py"
 TEXT_TURNS_KEY = "wsp_py_text_turns"
+UNCLOSED_THINK_KEY = "wsp_py_unclosed_think_turns"
 # Byte-identical to editor/wsp_py/eval_runner.py NUDGE (what the evals send after a reply with no tool call).
 NO_TOOL_CALL_NUDGE = "Call a tool, or call submit."
 CONTEXT_FIELDS = ("task_id", "family", "seed", "kind")
@@ -98,6 +109,7 @@ def build_tool_registry() -> NativeToolRegistry:
 
 
 class WspPyGRPOEnvironment(NativeToolUseEnvironment):
+    SHAPING_COMPONENTS = ("wsp_penalty",)  # unioned with the protocol tool_shaping over the MRO
     DEFAULT_MAX_TURNS = 15                 # = eval_runner --max-turns
     DEFAULT_TOOL_SUCCESS_REWARD = 0.0      # Halo default 0.05/call: off, the reward is ours alone
     DEFAULT_TOOL_ERROR_PENALTY = 0.0       # Halo default 0.1/failed call: off (python errors are priced per turn)
@@ -165,6 +177,8 @@ class WspPyGRPOEnvironment(NativeToolUseEnvironment):
         return StepOutcome(trajectory=trajectory, reward=0.0, done=ended, truncated=ended, info={})
 
     def _step_single(self, trajectory: Trajectory, action: str, context: dict[str, Any] | None = None) -> StepOutcome:
+        if is_unclosed_think_turn(action, context):
+            trajectory.info[UNCLOSED_THINK_KEY] = trajectory.info.get(UNCLOSED_THINK_KEY, 0) + 1
         has_calls = bool((context or {}).get("tool_calls"))
         ep = self._episode_for(trajectory, create=has_calls)
         if ep is not None:
@@ -187,17 +201,33 @@ class WspPyGRPOEnvironment(NativeToolUseEnvironment):
                 # The sandbox never started or died without a restart: an infra fault, not the model's doing. Mark the
                 # episode invalid (left out of the group baseline) instead of grading a missing state as 0.
                 return self._invalid_grade(trajectory, "wsp_py sandbox unavailable (startup/restart failure)")
+            unclosed = int(trajectory.info.get(UNCLOSED_THINK_KEY, 0))
             if ep is not None:
-                result = ep.final_result()
+                result = ep.final_result(unclosed_think_turns=unclosed)
             else:
                 ctx = self._context(trajectory)
-                result = grade_untouched(ctx["family"], int(ctx["seed"]), ctx.get("kind") or "mlp")
+                result = grade_untouched(ctx["family"], int(ctx["seed"]), ctx.get("kind") or "mlp",
+                                         unclosed_think_turns=unclosed)
         except Exception as exc:  # a grader/sandbox fault leaves the group baseline instead of teaching a 0
             logger.warning("wsp_py grading failed; episode marked invalid", exc_info=True)
             return self._invalid_grade(trajectory, f"wsp_py grading raised {type(exc).__name__}: {exc}")
+        # Halo adds, outside this grade: the accrued per-step deltas (turn_shaping, 0 here) and the protocol
+        # tool_shaping (minus the YAML no_tool_use / turn_overflow / length_cutoff magnitudes). Read them so the
+        # episode total can be held to [REWARD_FLOOR, 1] exactly, and put the remainder in wsp_penalty.
+        halo_tool_shaping = float(self._tool_use_shaping(trajectory))
+        halo_turn_shaping = float(trajectory.total_reward)
+        term = self.objective_term
+        priced_objective = float(term.price(result["objective"])) if term is not None else 0.0
+        if result["banned_tokens"]:
+            total = REWARD_FLOOR
+        else:
+            total = max(REWARD_FLOOR, min(1.0, result["reward_unfloored"] + halo_tool_shaping + halo_turn_shaping))
+        wsp_penalty = total - priced_objective - halo_tool_shaping - halo_turn_shaping
+        result = {**result, "halo_tool_shaping": halo_tool_shaping, "episode_reward": float(total),
+                  "wsp_penalty_component": float(wsp_penalty)}
         trajectory.info[RESULT_KEY] = result
         trajectory.info.setdefault("slices", {})["family"] = result["family"]
-        return EpisodeGrade(float(result["reward"]))
+        return EpisodeGrade(float(result["objective"]), {"wsp_penalty": float(wsp_penalty)})
 
     def rollout_metrics(self, trajectory: Trajectory) -> dict[str, float]:
         metrics = super().rollout_metrics(trajectory)
@@ -209,6 +239,15 @@ class WspPyGRPOEnvironment(NativeToolUseEnvironment):
                 "outcome/submitted": 1.0 if r["submitted"] else 0.0,
                 "outcome/banned_grad_tokens": 1.0 if r["banned_tokens"] else 0.0,
                 "outcome/py_error_penalty": float(r["py_error_penalty"]),
+                "outcome/loop_repeats": float(r["loop_repeats"]),
+                "outcome/loop_penalty": float(r["loop_penalty"]),
+                "outcome/non_submit_penalty": float(r["non_submit_penalty"]),
+                "outcome/unclosed_think_turns": float(r["unclosed_think_turns"]),
+                "outcome/unclosed_think_penalty": float(r["unclosed_think_penalty"]),
+                "outcome/total_penalty": float(r["total_penalty"]),
+                "outcome/reward_floor_hit": 1.0 if r["reward_floor_hit"] else 0.0,
+                "outcome/halo_tool_shaping": float(r["halo_tool_shaping"]),
+                "outcome/episode_reward": float(r["episode_reward"]),
                 "episode/python_calls": float(r["n_python_calls"]),
                 "episode/python_errors": float(r["n_python_errors"]),
                 "episode/python_error_turns": float(r["python_error_turns"]),
