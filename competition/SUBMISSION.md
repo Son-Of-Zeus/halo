@@ -26,6 +26,8 @@ In one Hugging Face job on a single H200, the original model solved **101/354 ep
 | Transfer | 21/84 | 70/84 |
 | ModelZoo MNIST | 50/168 | 100/168 |
 
+Across all 354 episodes per model, checkpoint 64 used **41.7% fewer tool calls** (2,308 → 1,346), including 48.1% fewer Python calls (1,963 → 1,019). Mean turns per episode fell from 6.590 to 3.836 (41.8%). In this paired H200 run, the full evaluation took 28.1% less wall time (1,090.7 → 783.9 seconds). See the [original](artifacts/paired-h200/base-summary.json) and [checkpoint 64](artifacts/paired-h200/trained-summary.json) summaries.
+
 Both models ran the same 118 tasks with matching initial network hashes and sampling seeds 0, 1 and 2. Each episode counted equally. A reward of at least 0.95 counted as solved. See the [paired results](artifacts/paired-h200/paired-results.csv).
 
 ## How to reproduce

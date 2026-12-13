@@ -191,6 +191,7 @@ extra:
   adapter_revision: "f3bd0b8c3819508cca05ff33c1647861c96ebec9"
   solved_episodes: "Original to checkpoint 64: Hard 30/102 to 92/102, Transfer 21/84 to 70/84, ModelZoo MNIST 50/168 to 100/168. Overall 101/354 (28.53%) to 262/354 (74.01%), +45.48 percentage points."
   mean_reward: "Original 0.4126, checkpoint 64 0.8368"
+  efficiency: "Original to checkpoint 64 across all 354 episodes per model: mean turns per episode 6.590 to 3.836 (41.8% fewer), total tool calls 2,308 to 1,346 (41.7% fewer), including Python calls 1,963 to 1,019 (48.1% fewer). Full evaluation wall time in this paired H200 run fell from 1,090.7 to 783.9 seconds (28.1% less). See competition/artifacts/paired-h200/{base,trained}-summary.json."
   capability_screen: "24 prompts with three seeds each. Original to trained: instruction following 18/18 to 17/18, math 18/18 to 15/18, knowledge and tool selection 18/18 each for both."
   sft_adapter: "Son-Of-Zeus/Nemotron-8B-WSP-SFT"
   sft_adapter_revision: "c2764b0b695848f386425680debca271c732c2ee"
