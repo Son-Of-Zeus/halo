@@ -50,6 +50,10 @@ Training and evaluation use separate generation seeds. Some hard tasks use famil
 
 On a [preliminary capability screen](artifacts/paired-h200/capability-screen.csv), checkpoint 64 passed 68/72 checks versus 72/72 for the original model. Three misses contained correct answers with extra formatting. Broader capability retention remains unverified.
 
+## Coding agent sessions
+
+[Redacted Codex logs](trajectories.tar.gz) cover two Halo sessions. We could not find a Grok Bot export option or local session file. Reconstructing its main and helper sessions page by page would have exceeded the remaining weekly usage allowance.
+
 ## Acknowledgment
 
 - Rules read and accepted by: @Son-Of-Zeus, 2026-12-12

@@ -151,7 +151,7 @@ final_review: true
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
+trajectories: ["competition/trajectories.tar.gz"]
 builds_on:
   - "White Circle Halo 1.3.0 — SFT and online GRPO training framework (https://github.com/whitecircle/halo)."
   - "NVIDIA Nemotron-Orchestrator-8B — starting weights and tokenizer (https://huggingface.co/nvidia/Nemotron-Orchestrator-8B/tree/26df4b9aad5abdc5b7871ee4c71063ce888feb26)."
@@ -174,7 +174,7 @@ agents:
   - {name: "Codex", model: "gpt-6.3-astra"}
   - {name: "Codex", model: "gpt-6.1-terra"}
   - {name: "Grok Bot", model: ""}
-notes: "Use base instead of trained for the original model. Both accept --seeds 0,1,2 (default) or a single seed such as --seeds 7. Load GRPO v4 checkpoint 64 on merged SFT v3 epoch 2. The paired run used preloaded weights, local evaluation files and a local vLLM 0.32.0 endpoint. The evaluation loops took 1090.7 s for base and 783.9 s for trained. Full cold-start command time is unmeasured. The scorer loads verified frozen initial weights. Use editor.wsp_py.eval_runner for fresh generated tasks. See the paired hash check in editor/wsp_py/README.md."           # free form: anything else the judges should know
+notes: "Use base instead of trained for the original model. Both accept --seeds 0,1,2 (default) or a single seed such as --seeds 7. Load GRPO v4 checkpoint 64 on merged SFT v3 epoch 2. The paired run used preloaded weights, local evaluation files and a local vLLM 0.32.0 endpoint. The evaluation loops took 1090.7 s for base and 783.9 s for trained. Full cold-start command time is unmeasured. The scorer loads verified frozen initial weights. Use editor.wsp_py.eval_runner for fresh generated tasks. See the paired hash check in editor/wsp_py/README.md. Codex trajectories cover two Halo sessions through the initial submission. We removed sensitive data, media and internal metadata. Grok Bot also contributed. We could not find an export option or a local session file. Reconstructing its main and helper sessions page by page would have exceeded the remaining weekly usage allowance."           # free form: anything else the judges should know
 limitations: "Some hard tasks use familiar instructions and objectives, but different network weights can require different repairs. We tested small networks with one Python interface. On a preliminary general capability screen, the original model passed 72/72 checks and checkpoint 64 passed 68/72. Three misses were correct answers with extra formatting. Broader retention remains unverified."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
