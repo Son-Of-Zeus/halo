@@ -8,7 +8,7 @@
 #   1. ep1/ep2 LoRA adapters: use local $CKPT_DIR/checkpoint-N (ep1 = lowest N, ep2 = highest N, needs >= 2) if present,
 #      else download ep1/* and ep2/* from the private HF repo $HF_REPO (uses your existing `hf auth login` / $HF_TOKEN; never printed).
 #   2. editor/wsp_py/data/eval_modelzoo.jsonl: built with `python -m editor.wsp_py.modelzoo_eval build` if missing
-#      (CPU only; the 20 checkpoints ship in editor/wsp_py/assets/, no big download).
+#      (CPU only, downloads the 20 checkpoints from the pinned HF dataset on first use).
 #   3. vLLM (same flags as run_step3_sft_and_eval.sh) serving base + ep1 + ep2 as LoRA modules.
 #   4. eval_runner --splits modelzoo for each model/mode with --resume, then compare_summaries.
 #
@@ -62,7 +62,8 @@ NEED_ADAPTERS=0
 for m in $MODELS; do [ "$m" = base ] || NEED_ADAPTERS=1; done
 
 local_ckpt() { # $1 = ep1|ep2 -> prints the local adapter dir, or nothing (also nothing if fewer than 2 checkpoints exist)
-  local var="CKPT_${1^^}"
+  local var=CKPT_EP1
+  if [ "$1" = ep2 ]; then var=CKPT_EP2; fi
   if [ -n "${!var:-}" ]; then echo "${!var}"; return 0; fi
   local list; list=$(ls -d "$CKPT_DIR"/checkpoint-* 2>/dev/null | sed 's/.*checkpoint-//' | sort -n) || true
   [ "$(echo "$list" | grep -c .)" -ge 2 ] || return 1

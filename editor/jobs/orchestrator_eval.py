@@ -139,7 +139,7 @@ def main():
         if not message.get("tool_calls"):
             raise RuntimeError("format check produced no tool_calls: " + json.dumps(message)[:1000])
         print("FORMAT_CHECK_OK tool_calls present", flush=True)
-        
+
         for seed in seeds:  # one seed at a time; stop at the first failure
             start = time.time()
             code = subprocess.run([sys.executable, "-m", "weditor.eval", "run", "--server-url", os.environ["VLLM_SERVER_URL"], "--model", "orchestrator-8b", "--seed", str(seed), "--tasks", "test", "--concurrency", "16", "--out", f"results/eval_seed{seed}"], cwd=ROOT).returncode

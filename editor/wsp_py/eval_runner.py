@@ -184,7 +184,12 @@ def run_episode(job: dict) -> dict:
     base = {"split": split, "family": row["family"], "task_id": row["task_id"], "task_seed": row["seed"],
             "eval_seed": eval_seed, "subtype": row.get("subtype"), "model": cfg["model"], "mode": cfg["mode"]}
     try:
-        task = build_task(split, row)
+        if cfg.get("frozen_weights"):
+            from .frozen import build_frozen_task
+
+            task = build_frozen_task(split, row, cfg["frozen_weights"])
+        else:
+            task = build_task(split, row)
     except Exception as exc:  # noqa: BLE001
         return {**base, "reward": 0.0, "solved": False, "submitted": False, "stop_reason": "task_build_error",
                 "error": f"{type(exc).__name__}: {exc}", "n_turns": 0, "wall_time_sec": time.time() - started}
@@ -306,8 +311,8 @@ def run_episode(job: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- orchestration
-def load_rows(split: str, limit: int | None) -> list[dict]:
-    path = DATA / SPLIT_FILES[split]
+def load_rows(split: str, limit: int | None, data_dir: Path | None = None) -> list[dict]:
+    path = (data_dir or DATA) / SPLIT_FILES[split]
     if not path.exists():
         how = ("python -m editor.wsp_py.modelzoo_eval build" if split == "modelzoo"
                else "python -m editor.wsp_py.build_dataset")
@@ -446,6 +451,7 @@ def parse_args(argv=None):
                     help="comma list of test,hard,transfer,modelzoo; 'all' = test,hard,transfer (modelzoo is opt-in: "
                          "--splits modelzoo or --splits all,modelzoo)")
     ap.add_argument("--output-dir", required=True)
+    ap.add_argument("--data-dir", type=Path, help="Directory containing the evaluation JSONL files")
     ap.add_argument("--mode", choices=["noreason", "reason"], default="noreason",
                     help="chat_template_kwargs.enable_thinking = (mode == reason)")
     ap.add_argument("--send-reasoning", choices=["auto", "0", "1"], default="auto",
@@ -472,7 +478,7 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
-def main(argv=None) -> dict:
+def main(argv=None, *, frozen_weights: Path | None = None) -> dict:
     args = parse_args(argv)
     splits: list[str] = []
     for tok in (t.strip() for t in args.splits.split(",") if t.strip()):
@@ -495,14 +501,21 @@ def main(argv=None) -> dict:
            "context_margin": args.context_margin, "max_no_tool_streak": args.max_no_tool_streak,
            "python_timeout": args.python_timeout, "http_timeout": args.http_timeout, "retries": args.retries,
            "retry_delay": args.retry_delay, "build_threads": args.build_threads}
+    cfg["frozen_weights"] = frozen_weights
     done = read_done(out_dir, splits, args.mode, seeds) if args.resume else set()
     jobs = []
     for s in splits:
-        for row in load_rows(s, args.limit):
+        for row in load_rows(s, args.limit, args.data_dir):
             for sd in seeds:
                 if (s, row["family"], row["seed"], sd) in done:
                     continue
                 jobs.append({"split": s, "row": row, "eval_seed": sd, "cfg": cfg})
+    if any(job["split"] == "modelzoo" for job in jobs):
+        from . import modelzoo_eval
+
+        # Populate the shared cache once before spawning episode workers.
+        modelzoo_eval.load_pool()
+        modelzoo_eval.mnist()
     print(f"[eval_runner] model={args.model} mode={args.mode} send_reasoning={send} splits={splits} seeds={seeds} "
           f"to_run={len(jobs)} skipped_by_resume={len(done)} concurrency={args.concurrency} -> {out_dir}", flush=True)
     t0 = time.time()
@@ -555,6 +568,7 @@ def main(argv=None) -> dict:
             "max_output_tokens": args.max_output_tokens, "context_limit": args.context_limit,
             "limit": args.limit, "resumed": bool(args.resume), "episodes_run_this_invocation": finished,
             "run_wall_time_sec": wall}
+    meta["task_source"] = "frozen" if frozen_weights else "generated"
     summary = summarize(out_dir, splits, args.mode, seeds, meta)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     print_summary(summary)

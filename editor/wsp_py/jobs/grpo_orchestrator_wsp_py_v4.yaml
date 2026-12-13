@@ -21,7 +21,7 @@
 #   --enable-prefix-caching          (+ env VLLM_SERVER_DEV_MODE=1)
 
 # --- Model -------------------------------------------------------------------------------------------------------
-model_name_or_path: Son-Of-Zeus/nemotron-orchestrator-8b-wsp-py-sft-v3-merged
+model_name_or_path: Son-Of-Zeus/Nemotron-8B-WSP-SFT-Merged
 attn_implementation: flash_attention_2   # Hopper image (no FA4); Qwen3 dense
 use_peft: true                            # fresh LoRA, same shape as SFT v1/v2/v3
 lora_r: 64

@@ -80,6 +80,8 @@ def _train_cnn(seed: int, width: int = 8) -> RealCNN:
     d = _digits()
     xtr, ytr = d["train"]
     model = RealCNN(10, width=width, seed=seed)
+    if N.restore_clean(model):
+        return model
     torch.manual_seed(seed)
     opt = torch.optim.Adam(model.parameters(), lr=0.01)
     lossf = nn.CrossEntropyLoss()
@@ -127,9 +129,7 @@ def _corrupt(model, lname_weight, ctype, seed):
         elif ctype == "zeroed":
             w.zero_()
         elif ctype == "noisy":
-            g = torch.Generator().manual_seed(seed + 77)
-            mask = (torch.rand(w.shape, generator=g) < 0.3).float()
-            w.add_(mask * torch.randn(w.shape, generator=g) * 8.0)
+            N.add_noise(w, lname_weight, seed)
 
 
 def _probe_test(model):

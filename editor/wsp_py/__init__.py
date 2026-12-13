@@ -1,5 +1,4 @@
-"""wsp_py: Python-sandbox weight-surgery task suite for Nemotron-Orchestrator-8B SFT.
+"""WSP-Python task generation and evaluation for Nemotron-Orchestrator-8B."""
 
-CPU-only, deterministic, zero external downloads at runtime. Built for Pranav's
-White Circle Halo ft-nemotron track (local, untracked, for review).
-"""
+DATASET = "Son-Of-Zeus/halo-wsp-py-v4"
+DATASET_REVISION = "6ea581e8cce36710f7c8b7f5604cfb3efbbdae7e"

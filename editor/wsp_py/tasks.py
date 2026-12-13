@@ -126,9 +126,7 @@ def _corrupt(model, lname_weight: str, ctype: str, seed: int):
         elif ctype == "zeroed":
             w.zero_()
         elif ctype == "noisy":
-            g = torch.Generator().manual_seed(seed + 77)
-            mask = (torch.rand(w.shape, generator=g) < 0.3).float()
-            w.add_(mask * torch.randn(w.shape, generator=g) * 8.0)
+            N.add_noise(w, lname_weight, seed)
         elif ctype == "permuted":
             g = torch.Generator().manual_seed(seed + 55)
             idx = torch.randperm(w.shape[0], generator=g)

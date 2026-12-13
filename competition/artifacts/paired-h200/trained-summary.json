@@ -1,0 +1,237 @@
+{
+  "model": "grpo-v4",
+  "base_url": "http://127.0.0.1:8000/v1",
+  "mode": "reason",
+  "send_reasoning": true,
+  "splits": [
+    "hard",
+    "transfer",
+    "modelzoo"
+  ],
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "top_k": null,
+  "repetition_penalty": null,
+  "max_turns": 15,
+  "max_output_tokens": 8192,
+  "context_limit": 40960,
+  "limit": null,
+  "resumed": false,
+  "episodes_run_this_invocation": 354,
+  "run_wall_time_sec": 783.9,
+  "n_episodes": 354,
+  "overall": {
+    "n": 354,
+    "mean_reward": 0.8368,
+    "solved_rate": 0.7401
+  },
+  "per_split": {
+    "hard": {
+      "n": 102,
+      "mean_reward": 0.9514,
+      "solved_rate": 0.902
+    },
+    "transfer": {
+      "n": 84,
+      "mean_reward": 0.8928,
+      "solved_rate": 0.8333
+    },
+    "modelzoo": {
+      "n": 168,
+      "mean_reward": 0.7391,
+      "solved_rate": 0.5952
+    }
+  },
+  "per_family": {
+    "hard": {
+      "construct_logic": {
+        "n": 6,
+        "mean_reward": 0.75,
+        "solved_rate": 0.5
+      },
+      "diagnose_corruption": {
+        "n": 6,
+        "mean_reward": 0.6667,
+        "solved_rate": 0.3333
+      },
+      "find_dead_neurons": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "identify_neuron_class": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "merge_networks": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "prune_sparsity": {
+        "n": 6,
+        "mean_reward": 0.9,
+        "solved_rate": 0.8333
+      },
+      "recover_rule": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "refusal_impossible": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "remap_class": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "repair_compound": {
+        "n": 24,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "repair_noisy_layer": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "repair_unit": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "splice_rule": {
+        "n": 6,
+        "mean_reward": 0.8567,
+        "solved_rate": 0.6667
+      },
+      "suppress_class": {
+        "n": 6,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      }
+    },
+    "transfer": {
+      "diagnose_corruption": {
+        "n": 12,
+        "mean_reward": 0.5,
+        "solved_rate": 0.5
+      },
+      "find_dead_neurons": {
+        "n": 12,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "prune_sparsity": {
+        "n": 12,
+        "mean_reward": 0.8333,
+        "solved_rate": 0.75
+      },
+      "remap_class": {
+        "n": 12,
+        "mean_reward": 0.9635,
+        "solved_rate": 0.8333
+      },
+      "repair_noisy_layer": {
+        "n": 12,
+        "mean_reward": 0.9724,
+        "solved_rate": 0.75
+      },
+      "repair_unit": {
+        "n": 12,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      },
+      "suppress_class": {
+        "n": 12,
+        "mean_reward": 0.9806,
+        "solved_rate": 1.0
+      }
+    },
+    "modelzoo": {
+      "diagnose_corruption": {
+        "n": 24,
+        "mean_reward": 0.3125,
+        "solved_rate": 0.1667
+      },
+      "find_dead_neurons": {
+        "n": 24,
+        "mean_reward": 0.875,
+        "solved_rate": 0.875
+      },
+      "prune_sparsity": {
+        "n": 24,
+        "mean_reward": 0.4958,
+        "solved_rate": 0.2083
+      },
+      "remap_class": {
+        "n": 24,
+        "mean_reward": 0.5617,
+        "solved_rate": 0.2917
+      },
+      "repair_noisy_layer": {
+        "n": 24,
+        "mean_reward": 0.9404,
+        "solved_rate": 0.75
+      },
+      "repair_unit": {
+        "n": 24,
+        "mean_reward": 0.9886,
+        "solved_rate": 0.875
+      },
+      "suppress_class": {
+        "n": 24,
+        "mean_reward": 1.0,
+        "solved_rate": 1.0
+      }
+    }
+  },
+  "per_seed": {
+    "0": {
+      "n": 118,
+      "mean_reward": 0.8431,
+      "solved_rate": 0.7542
+    },
+    "1": {
+      "n": 118,
+      "mean_reward": 0.8294,
+      "solved_rate": 0.7288
+    },
+    "2": {
+      "n": 118,
+      "mean_reward": 0.8378,
+      "solved_rate": 0.7373
+    }
+  },
+  "seed_mean_of_means": 0.8368,
+  "seed_std_of_means": 0.0056,
+  "stop_reasons": {
+    "submit": 327,
+    "max_turns": 21,
+    "context_overflow": 5,
+    "truncation": 1
+  },
+  "submitted_rate": 0.9237,
+  "tool_calls": 1346,
+  "tool_errors": 0,
+  "tool_error_rate": 0.0,
+  "python_calls": 1019,
+  "python_errors": 354,
+  "python_error_rate": 0.3474,
+  "mean_turns": 3.836,
+  "sum_episode_wall_time_sec": 10058.0,
+  "task_set_hash_per_split": {
+    "hard": "420177f4be32614c",
+    "transfer": "452cf5fe2c0a58b4",
+    "modelzoo": "abf599f68fd5ed7b"
+  }
+}

@@ -16,14 +16,11 @@ SMALL ``probe_x``/``probe_y`` (256 MNIST test images, drawn per task from a 2,00
 hidden grading split (2,000 other MNIST test images, never put in the sandbox).
 Seed range 50000-59999 (disjoint from train 1000-9999, test 20000+, hard 30000+, transfer 40000+).
 
-Where the checkpoints come from (first hit wins; all are verified against the zoo's recorded test accuracy):
-  1. ``assets/modelzoo_mnist_pool.npz`` -- the 20 nets (~220 KB), tracked in git so a fresh Brev clone just works,
-  2. a cached copy under ``data/cache/modelzoo/`` (or ``$WSP_CACHE_DIR/modelzoo/``),
-  3. a local ``mnist_seed.zip`` (``editor/data/raw/`` or the cache dir),
-  4. Zenodo: only the 20 needed members are fetched by HTTP range requests (a few hundred KB, not 649 MB).
-MNIST test images (1.6 MB) come from ``editor/data/vision_datasets`` / the cache dir / public mirrors (md5-checked).
+Load the verified cache or the pinned Hugging Face evaluation archive. A local
+mnist_seed.zip and Zenodo range requests are fallback sources. Every source
+must reproduce the same tensor digest. MNIST test images are cached separately.
 
-CLI::  python -m editor.wsp_py.modelzoo_eval {build|verify|fetch|export-assets} --help
+CLI::  python -m editor.wsp_py.modelzoo_eval {build|verify|fetch} --help
 """
 from __future__ import annotations
 
@@ -38,6 +35,7 @@ import re
 import statistics
 import struct
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -48,6 +46,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from . import DATASET, DATASET_REVISION
+from . import networks as N
 from .env import TOOL_SCHEMAS, Episode
 from .tasks import Task
 
@@ -55,10 +55,11 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 ASSETS = HERE / "assets"
 POOL_MANIFEST = ASSETS / "modelzoo_mnist_pool.json"
-POOL_NPZ = ASSETS / "modelzoo_mnist_pool.npz"
+POOL_URL = f"https://huggingface.co/datasets/{DATASET}/resolve/{DATASET_REVISION}/assets/modelzoo_mnist_pool.npz"
+POOL_SHA256 = "b3110802bffef0bf0e466420f1df176f40b28b10e32068cd4ba2d61973273af3"
+TENSOR_SHA256 = "610f3872024121e8173cca397eff997393317d41daf10bd0edb851f77b3e95af"
 # the weditor-side pool this asset was exported from (gitignored, only present on the box that built it)
 WEDITOR_POOL_DIR = REPO / "editor" / "data" / "nets" / "cnn135"
-WEDITOR_POOL_MANIFEST = REPO / "editor" / "staging" / "eval" / "test_pool_nets" / "cnn135" / "manifest.jsonl"
 
 MODELZOO_SEEDS = (50000, 59999)
 MODELZOO_FAMILIES = [
@@ -104,13 +105,17 @@ def _md5(path: Path) -> str:
     return hashlib.md5(path.read_bytes()).hexdigest()
 
 
-def _download(url: str, dest: Path, timeout: float = 60.0) -> None:
+def _download(url: str, dest: Path, timeout: float = 60.0, *, sha256: str | None = None) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": "wsp-py-modelzoo-eval"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = r.read()
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    tmp.write_bytes(data)
-    tmp.replace(dest)
+    if sha256 and hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError(f"SHA-256 mismatch for {dest.name}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        part = Path(tmp) / dest.name
+        part.write_bytes(data)
+        part.replace(dest)
 
 
 def _find_mnist_dir() -> Path:
@@ -243,9 +248,10 @@ def _load_npz(path: Path, n: int) -> list[dict]:
 def _save_npz(path: Path, pool: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     arrays = {f"{i:02d}.{k}": v.numpy() for i, sd in enumerate(pool) for k, v in sd.items()}
-    tmp = path.with_suffix(".tmp.npz")
-    np.savez_compressed(tmp, **arrays)
-    tmp.replace(path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        part = Path(tmp) / path.name
+        np.savez_compressed(part, **arrays)
+        part.replace(path)
 
 
 class _HttpRangeFile(io.RawIOBase):
@@ -335,47 +341,49 @@ def _local_zip_candidates() -> list[Path]:
 
 
 def load_pool(source: str = "auto", verbose: bool = False) -> list[dict]:
-    """List of 20 ZooCNN state_dicts. ``source``: auto | asset | cache | zip | zenodo | weditor."""
+    """List of 20 ZooCNN state_dicts. ``source``: auto | hf | cache | zip | zenodo."""
     manifest = read_manifest()
     n = len(manifest)
     cache_npz = cache_dir() / "modelzoo" / "modelzoo_mnist_pool.npz"
-    order = ["asset", "cache", "zip", "zenodo"] if source == "auto" else [source]
+    order = ["cache", "hf", "zip", "zenodo"] if source == "auto" else [source]
     errors = []
     for src in order:
         try:
-            if src == "asset":
-                if not POOL_NPZ.exists():
-                    raise FileNotFoundError(str(POOL_NPZ))
-                pool = _load_npz(POOL_NPZ, n)
-            elif src == "cache":
-                if not cache_npz.exists():
-                    raise FileNotFoundError(str(cache_npz))
+            if src in ("cache", "hf"):
+                if src == "hf":
+                    _download(POOL_URL, cache_npz, sha256=POOL_SHA256)
                 pool = _load_npz(cache_npz, n)
-            elif src == "weditor":
-                pool = [_from_weditor_sd(_safetensors_read(WEDITOR_POOL_DIR / r["file"])) for r in manifest]
             elif src == "zip":
                 zp = next((p for p in _local_zip_candidates() if p.exists() and p.stat().st_size == ZENODO_ZIP_BYTES), None)
                 if zp is None:
                     raise FileNotFoundError("no complete local mnist_seed.zip")
                 with zipfile.ZipFile(zp) as zf:
                     pool = _extract_from_zip(zf, manifest)
-                _save_npz(cache_npz, pool)
             elif src == "zenodo":
                 f = _HttpRangeFile(ZENODO_URL)
                 with zipfile.ZipFile(f) as zf:
                     pool = _extract_from_zip(zf, manifest)
                 if verbose:
                     print(f"[modelzoo] fetched {n} nets from Zenodo with {f.requests} range requests", flush=True)
-                _save_npz(cache_npz, pool)
             else:
                 raise ValueError(f"unknown source {src!r}")
-            if src != "asset":  # asset is checked by tests/verify; anything freshly extracted is checked here
+            # A repacked Zenodo archive can differ in ZIP metadata. Verify tensor bytes in every case.
+            digest = hashlib.sha256()
+            for sd in pool:
+                for key in sorted(sd):
+                    digest.update(sd[key].numpy().tobytes())
+            if digest.hexdigest() != TENSOR_SHA256:
+                raise ValueError("ModelZoo tensor SHA-256 mismatch")
+            if src in ("zip", "zenodo"):
                 check_pool(pool, manifest)
+                _save_npz(cache_npz, pool)
             if verbose:
                 print(f"[modelzoo] loaded {n} nets from source={src}", flush=True)
             return pool
         except Exception as exc:  # noqa: BLE001 - fall through to the next source
             errors.append(f"{src}: {type(exc).__name__}: {exc}")
+            if source == "auto" and not (src == "cache" and isinstance(exc, FileNotFoundError)):
+                print(f"[modelzoo] {errors[-1]}", file=sys.stderr)
     raise RuntimeError("could not load the ModelZoo MNIST pool:\n  " + "\n  ".join(errors))
 
 
@@ -405,27 +413,6 @@ def pool_model(idx: int) -> ZooCNN:
     m.load_state_dict(copy.deepcopy(_POOL[idx % len(_POOL)]))
     m.eval()
     return m
-
-
-def export_assets() -> None:
-    """Rebuild ``assets/`` from the weditor-side pool (needs editor/data/nets/cnn135 + the staged manifest)."""
-    rows = [json.loads(l) for l in WEDITOR_POOL_MANIFEST.read_text().splitlines() if l.strip()]
-    nets = []
-    for r in rows:
-        p = WEDITOR_POOL_DIR / r["file"]
-        if hashlib.sha256(p.read_bytes()).hexdigest() != r["sha256"]:
-            raise RuntimeError(f"sha256 mismatch for {p.name}")
-        nets.append({"name": "mnist_seed" + re.search(r"seed=(\d+)", r["file"]).group(1), "source_trial_dir": r["source_trial_dir"],
-                     "epoch": r["epoch"], "recorded_acc": r["recorded_acc"], "sha256_weditor_safetensors": r["sha256"]})
-    pool = [_from_weditor_sd(_safetensors_read(WEDITOR_POOL_DIR / r["file"])) for r in rows]
-    ASSETS.mkdir(exist_ok=True)
-    check_pool(pool, nets)
-    _save_npz(POOL_NPZ, pool)
-    POOL_MANIFEST.write_text(json.dumps({
-        "credit": CREDIT, "source": {"zenodo_record": "https://zenodo.org/records/6632087", "file": "mnist_seed.zip",
-                                     "md5": ZENODO_ZIP_MD5, "bytes": ZENODO_ZIP_BYTES},
-        "architecture": "ModelZoo MNIST CNN-s, 2464 params, tanh; indices = module_list.N", "nets": nets}, indent=1) + "\n")
-    print(f"wrote {POOL_NPZ} ({POOL_NPZ.stat().st_size} bytes) and {POOL_MANIFEST}")
 
 
 # ============================================================================= tasks
@@ -477,9 +464,7 @@ def _corrupt(model, key: str, ctype: str, seed: int) -> None:
         elif ctype == "zeroed":
             w.zero_()
         elif ctype == "noisy":
-            g = torch.Generator().manual_seed(seed + 77)
-            mask = (torch.rand(w.shape, generator=g) < 0.3).float()
-            w.add_(mask * torch.randn(w.shape, generator=g) * 8.0)
+            N.add_noise(w, key, seed)
         else:
             raise ValueError(ctype)
 
@@ -1026,8 +1011,7 @@ def main(argv=None) -> None:
     v = sub.add_parser("verify", help="print no-op / oracle / grade-time / determinism checks")
     v.add_argument("--per-family", type=int, default=DEFAULT_PER_FAMILY)
     f = sub.add_parser("fetch", help="load the 20 checkpoints from a source and check them against the zoo's recorded accuracy")
-    f.add_argument("--source", default="auto", choices=["auto", "asset", "cache", "zip", "zenodo", "weditor"])
-    sub.add_parser("export-assets", help="re-create assets/ from the weditor-side pool (box-local data only)")
+    f.add_argument("--source", default="auto", choices=["auto", "hf", "cache", "zip", "zenodo"])
     args = ap.parse_args(argv)
     torch.set_num_threads(1)
     if args.cmd == "build":
@@ -1039,8 +1023,6 @@ def main(argv=None) -> None:
         pool = load_pool(args.source, verbose=True)
         accs = check_pool(pool)
         print(f"ok: {len(pool)} nets, full-MNIST-test accuracy min={min(accs):.4f} max={max(accs):.4f}")
-    elif args.cmd == "export-assets":
-        export_assets()
 
 
 if __name__ == "__main__":

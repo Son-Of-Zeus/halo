@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import csv
 import json
 import sys
 from pathlib import Path
@@ -51,11 +52,47 @@ def table(runs: list[tuple[str, dict]]) -> str:
     return "\n".join(lines)
 
 
+def check_pair(base: Path, trained: Path, archive: Path) -> None:
+    """Check every task and sampling seed before comparing results."""
+    with archive.open() as stream:
+        reference = {(r["split"], r["task_id"], int(r["seed"])): r["weight_hash"] for r in csv.DictReader(stream)}
+    if len(reference) != 354:
+        raise ValueError("Expected 354 archived episodes")
+
+    def read_run(folder):
+        hashes = {}
+        for split, seed in sorted({(s, n) for s, _, n in reference}):
+            for line in (folder / f"{split}_reason_seed{seed}.jsonl").read_text().splitlines():
+                row = json.loads(line)
+                key = (row["split"], row["task_id"], row["eval_seed"])
+                if key in hashes or (key[0], key[2]) != (split, seed) or not row.get("task_weight_hash"):
+                    raise ValueError(f"Invalid episode in {folder}: {key}")
+                hashes[key] = row["task_weight_hash"]
+        if hashes.keys() != reference.keys():
+            raise ValueError(f"Episode IDs or seeds differ from the archive in {folder}")
+        return hashes
+
+    left, right = read_run(base), read_run(trained)
+    if left != right:
+        raise ValueError("Base and trained runs used different initial weights")
+    sys.stdout.write(f"Paired initial weights match for all {len(left)} episodes.\n")
+    changed = sorted({key[1] for key in left if left[key] != reference[key]})
+    if changed:
+        raise ValueError(f"Paired rerun differs from archived initial weights for {len(changed)} tasks: {changed}")
+    sys.stdout.write("All initial weights match the archive.\n")
+
+
 def main(argv=None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         raise SystemExit(__doc__)
-    print(table([load(a) for a in argv]))
+    if argv[0] == "--check-pair":
+        if len(argv) != 3:
+            raise SystemExit("--check-pair requires BASE_DIR TRAINED_DIR")
+        archive = Path(__file__).resolve().parents[2] / "competition/artifacts/paired-h200/paired-results.csv"
+        check_pair(Path(argv[1]), Path(argv[2]), archive)
+        return
+    sys.stdout.write(table([load(a) for a in argv]) + "\n")
 
 
 if __name__ == "__main__":

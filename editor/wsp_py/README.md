@@ -1,11 +1,87 @@
-# wsp_py — Python-sandbox weight-surgery task suite (Halo ft-nemotron)
+# Gradient-Free Weight-Space Programming with Nemotron-Orchestrator-8B
 
-Alternative SFT approach for `nvidia/Nemotron-Orchestrator-8B`: move off the 11-tool IWI
-interface to a **two-tool Python sandbox** (`run_python` + `submit`) over **synthetic,
-auto-graded** weight-surgery tasks. CPU-only, deterministic, zero external downloads at
-runtime (the tokenizer and sklearn digits are the only inputs, both local/cached).
+In gradient-free weight-space programming, the agent writes Python to change a target network’s behavior by editing its weights directly. It tests candidate edits on probe examples and can solve for new weights with linear algebra. The target network needs no backpropagation or gradient descent.
 
-Nothing here is committed; it is all untracked for your review. `editor/weditor/` is untouched.
+We used gradient-based training to teach Nemotron this skill. “Gradient-free” describes how the agent edits the target network. For repair tasks, the evaluator checks the edited network on hidden inputs.
+
+## Reproduce checkpoint 64
+
+Run from the checkout root in a disposable environment without credentials, private mounts or access to other workloads. The evaluator executes model-written Python with full builtins. Its timeout does not isolate the process.
+
+The scoring command uses Python 3.12, PyTorch, NumPy and scikit-learn. Local serving also requires vLLM 0.32.0, an H200 and the Hugging Face CLI. The Halo training image does not include vLLM. In that image, use an existing isolated vLLM endpoint with `--base-url http://HOST:8000/v1`. The endpoint must serve `nvidia/Nemotron-Orchestrator-8B` for base or `grpo-v4` for trained. Use the model revisions and server settings in `score.py`. An external server operator must verify its weights.
+
+Stage the data directory of the release outside the checkout. Set `DATA` to that directory. Use the [public release](https://huggingface.co/datasets/Son-Of-Zeus/halo-wsp-py-v4) for the local files.
+
+```bash
+python -m editor.wsp_py.score base --data-dir "$DATA"
+python -m editor.wsp_py.score trained --data-dir "$DATA"
+```
+
+Alternatively, omit `--data-dir` to fetch the three evaluation inputs. The launcher checks SHA-256 digests, then scores 118 tasks with seeds 0, 1 and 2. Each invocation prints a fresh output directory containing `summary.json` and per-seed logs. The headline is the fraction of all 354 episodes with reward at least 0.95. Compare task hashes across runs. Do not report a run that failed verification.
+
+### Frozen benchmark and fresh tasks
+
+The release scorer fetches [the frozen evaluation weights](https://huggingface.co/datasets/Son-Of-Zeus/halo-wsp-py-v4/blob/6ea581e8cce36710f7c8b7f5604cfb3efbbdae7e/assets/eval_weights.zip) even when using local JSONL files. Pass `--weights-file /path/to/eval_weights.zip` to use a local copy. The scorer checks the archive SHA-256 and compares each task's initial network hash with the original CSV. Keep `competition/artifacts/paired-h200/paired-results.csv` in the checkout. Missing or invalid weights fail the evaluation.
+
+For new tasks, generate new rows with the same schema and different task seeds. Put them under the corresponding split filenames in a separate directory. Use the standalone runner with an isolated endpoint for each model. For example, for a new Hard split use
+
+```bash
+python -m editor.wsp_py.eval_runner --base-url "$URL" --model "$MODEL" --data-dir "$FRESH" --output-dir "$OUT" --splits hard --mode reason --seeds 0,1,2
+```
+
+This path uses the generator directly and never reads the frozen archive. Use the same generated rows and environment for both models.
+
+### Select sampling seeds
+
+Both commands accept `--seeds` with one seed or a comma-separated list of distinct nonnegative integers.
+The default is `0,1,2`. Use the same list for both models. For example, run
+`python -m editor.wsp_py.score base --seeds 7` and
+`python -m editor.wsp_py.score trained --seeds 7` for 118 episodes each.
+Sampling seeds control model responses. Task seeds come from the evaluation rows.
+Use `editor.wsp_py.eval_runner` with a separate `--data-dir` and a running endpoint for fresh generated rows.
+The release scorer verifies the published files.
+
+### Verify both runs
+
+Run both models in the same environment on the same host. Set `BASE_DIR` and
+`TRAINED_DIR` to the output directories printed by the two commands.
+
+```bash
+python -m editor.wsp_py.compare_summaries --check-pair "$BASE_DIR" "$TRAINED_DIR"
+python -m editor.wsp_py.compare_summaries "$BASE_DIR" "$TRAINED_DIR"
+```
+
+Use the first command only for the archived seed set (0, 1, 2). For other seed sets, use the second command to compare summaries. The first command checks every task ID, sampling seed and initial weight hash.
+It exits with an error if any episode is missing, duplicated or unpaired.
+It separately reports differences from the archived H200 run. Matching weights
+do not guarantee identical sampled model responses.
+
+The following observation applies to fresh generation. Hard and Transfer train small networks on the host CPU during task generation.
+Seeded training can produce different tensor bytes across CPU and library builds.
+With PyTorch 2.13.0+cpu on emulated Linux x86-64 (AVX2), initial weights matched
+the archive for 2/34 Hard, 0/28 Transfer and 56/56 ModelZoo tasks. The original
+base and trained runs matched for all 354 episodes. A locally matched pair
+with archive differences is a new paired evaluation. Report it separately.
+
+## What the splits measure
+
+Training and evaluation use disjoint task seeds. For the standard synthetic classifier, the hard split changes the input dimension from 6 to 8, the hidden widths from 16 and 12 to 28, 20 and 14, and the output count from 4 to 5. Some hard tasks use familiar instructions and objectives, but different network weights can require different repairs.
+
+The majority and parity tasks use familiar truth tables. The two refusal tasks ask about familiar constraints. The hard split also contains two repair requests with the same scaled network at seed 30001. Both count in the original episode totals.
+
+Transfer tests edits on networks trained on real digits. ModelZoo tests edits on independently pretrained MNIST networks. Both retain the training tool interface.
+
+## Training stages
+
+1. Supply the released training files at `editor/wsp_py/data/sft_v3_train.jsonl` and `editor/wsp_py/data/grpo_v3_train.jsonl` in a scratch checkout. The generators are `build_dataset_v2.py` and `grpo_tasks.py`.
+2. In Halo 1.3.0 run `bash editor/wsp_py/jobs/run_sft_v3.sh train`. Merge the epoch-two adapter using `python scripts/after_training/merge_peft_adapters.py --adapter_dir "$EP2" --output_dir "$MERGED"`, with EP2 pointing to the saved adapter and MERGED to an empty scratch directory.
+3. Start the rollout server and trainer on separate GPUs. The launch definitions are in `jobs/hf_launch_grpo_v4.sh` and `jobs/grpo_orchestrator_wsp_py_v4.yaml`. Mount the project bundle at `/bundle`. The trainer uses a fresh LoRA on the merged SFT model. Use step 64. For independent retraining, use your own storage and disable Hub pushes on the trainer with `--push_to_hub=false`. The original cloud launcher targets the team's storage.
+
+## Sources
+
+See [the project notice](../NOTICE) for model and dataset credits, the ModelZoo conversion, and earlier pilot dependencies.
+
+## Earlier experiments and tools
 
 ## Layout
 - `networks.py`  — small deterministic MLP / Linear / tiny-CNN builders + synthetic data.
@@ -19,7 +95,7 @@ Nothing here is committed; it is all untracked for your review. `editor/weditor/
 - `build_dataset.py` — builds + replay-verifies train/eval/transfer sets (`--help` for knobs).
 - `transfer_eval.py` — real CNN (Conv2d+BatchNorm+MaxPool) on real digits; OOD transfer eval.
 - `modelzoo_eval.py` — third-party transfer split: real pretrained ModelZoo MNIST CNNs (see "ModelZoo split" below).
-- `assets/`      — the 20 ModelZoo checkpoints (~220 KB `.npz` + manifest, CC-BY 4.0) so a fresh clone needs no big download.
+- `assets/` holds the manifest for 20 ModelZoo networks (CC BY 4.0). The [HF dataset](https://huggingface.co/datasets/Son-Of-Zeus/halo-wsp-py-v4/tree/main/assets) hosts the weights.
 - `eval_runner.py` — stdlib-HTTP evaluator for any OpenAI-compatible vLLM endpoint (Step 2 / Step 3).
 - `compare_summaries.py` — before/after table from `summary.json` files.
 - `jobs/`        — `sft_orchestrator_wsp_py.yaml` (LoRA SFT config) + GPU helper scripts (not run by the agent), incl. `run_modelzoo_eval.sh`.
@@ -90,13 +166,19 @@ the sandbox). Repair / remap / prune are scored relative to what a probe-only re
 probe-only fix, not "as good as the original net"); suppress = kept accuracy on the other digits; diagnose / dead = exact answer.
 A deterministic oracle solves every task through the sandbox from inspection only (it never reads ground truth).
 
-Where the checkpoints come from (first hit wins, each verified against the zoo's recorded accuracy): `assets/modelzoo_mnist_pool.npz`
-(tracked) -> `data/cache/modelzoo/` -> a local `mnist_seed.zip` (`editor/data/raw/` or the cache dir) -> Zenodo via HTTP range
+The loader checks the cache, then downloads the pinned HF archive (229 KB) and verifies its SHA-256.
+If unavailable, it tries a local `mnist_seed.zip` (`editor/data/raw/` or the cache dir), then Zenodo via HTTP range
 requests (only the 20 needed members, ~1 MB, not the 649 MB zip). MNIST test images come from `editor/data/vision_datasets`, the cache, or
 a public mirror (md5-checked). Needs only `torch` + `numpy` (no torchvision / safetensors / sklearn).
+
+For the published hashes, use the frozen release scorer. During fresh generation, hardware can affect the noise samples. On macOS with
+PyTorch 2.15.0, both loaders produced identical task weights for all 56 tasks.
+Eight tasks that use `torch.randn` differed from the archived Linux run after
+noise was applied. The 20 source networks matched byte for byte.
+
 ```
 PY=/workspace/wsp_py_env/.venv/bin/python
-$PY -m editor.wsp_py.modelzoo_eval fetch --source zenodo    # prove the download path works (writes data/cache/)
+$PY -m editor.wsp_py.modelzoo_eval fetch --source hf        # download and verify all 20 networks
 $PY -m editor.wsp_py.modelzoo_eval build                    # data/eval_modelzoo.jsonl (+ manifest) after verifying no-op / oracle / grade time
 $PY -m editor.wsp_py.modelzoo_eval verify                   # just the checks
 bash editor/wsp_py/jobs/run_modelzoo_eval.sh --dry-run      # GPU box: base + ep1 + ep2 on --splits modelzoo (MODES="reason" by default)

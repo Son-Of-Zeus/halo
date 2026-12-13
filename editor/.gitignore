@@ -1,3 +1,6 @@
 data/
 results/
 .env
+/staging/
+/tasks/
+/wsp_py/assets/*.npz

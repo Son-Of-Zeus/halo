@@ -1,4 +1,9 @@
-# Evaluation
+# Legacy WEDITOR pilot evaluation
+
+For the submitted evaluation, see [WSP-Python](wsp_py/README.md).
+The pilot uses local network files under `editor/data/nets/`. With those files
+available, run `PYTHONPATH=. python -m weditor.pilot build` from `editor/`
+to regenerate the pilot tasks before running the pilot tests.
 
 Launch vLLM exactly as in the pilot job:
 

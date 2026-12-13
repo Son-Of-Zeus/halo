@@ -43,7 +43,27 @@ def _one_thread_and_mnist():
 
 @pytest.fixture(scope="module")
 def pool():
-    return MZ.load_pool("asset")
+    return MZ.load_pool()
+
+
+def test_hf_download_rejects_modified_bytes(tmp_path, monkeypatch):
+    dest = tmp_path / "pool.npz"
+    monkeypatch.setattr(MZ.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b"corrupt"))
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        MZ._download(MZ.POOL_URL, dest, sha256=MZ.POOL_SHA256)
+    assert not dest.exists()
+
+
+def test_cache_checks_weights_before_reuse(pool, tmp_path, monkeypatch):
+    monkeypatch.setenv("WSP_CACHE_DIR", str(tmp_path))
+    path = tmp_path / "modelzoo" / "modelzoo_mnist_pool.npz"
+    MZ._save_npz(path, pool)
+    assert len(MZ.load_pool("cache")) == 20
+    altered = [dict(sd) for sd in pool]
+    altered[0]["net.0.weight"] = altered[0]["net.0.weight"] + 1
+    MZ._save_npz(path, altered)
+    with pytest.raises(RuntimeError, match="tensor SHA-256 mismatch"):
+        MZ.load_pool("cache")
 
 
 # ------------------------------------------------------------------ checkpoints
@@ -65,7 +85,7 @@ def test_clean_accuracy_matches_zoo_record_and_is_above_90pct_on_average(pool):
 
 
 def test_asset_is_bit_identical_to_weditor_pool_when_present(pool):
-    if not MZ.WEDITOR_POOL_DIR.exists():
+    if not any(MZ.WEDITOR_POOL_DIR.glob("*.safetensors")):
         pytest.skip("weditor pool not on this machine")
     for sd, row in zip(pool, MZ.read_manifest()):
         ref = MZ._from_weditor_sd(MZ._safetensors_read(MZ.WEDITOR_POOL_DIR / next(
@@ -135,7 +155,7 @@ def test_http_range_file_reads_zip_members_without_the_whole_file(pool):
 
 
 @pytest.mark.skipif(os.environ.get("WSP_TEST_NETWORK") != "1", reason="set WSP_TEST_NETWORK=1 to hit Zenodo (~1 MB via range requests)")
-def test_zenodo_range_fetch_matches_vendored_asset(pool, tmp_path, monkeypatch):
+def test_zenodo_range_fetch_matches_release(pool, tmp_path, monkeypatch):
     monkeypatch.setenv("WSP_CACHE_DIR", str(tmp_path))
     got = MZ.load_pool("zenodo")
     assert all(torch.equal(a[k], b[k]) for a, b in zip(got, pool) for k in a)
